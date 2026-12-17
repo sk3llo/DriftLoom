@@ -72,8 +72,8 @@ class YoutubeHlsFallbackTest {
         assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, info, httpError(403)))
         assertTrue(fallback.isEnabled(item))
         assertEquals(
-            "An expired HLS URL gets one retry with fresh info",
-            Recovery.REFRESH_HLS,
+            "A rejected HLS source gets one retry with fresh info",
+            Recovery.REFRESH,
             fallback.onHttpError(item, info, httpError(403))
         )
         assertEquals(
@@ -94,12 +94,34 @@ class YoutubeHlsFallbackTest {
     }
 
     @Test
-    fun `Only YouTube videos with an HLS stream are eligible`() {
+    fun `An entry without an HLS stream gets one retry with fresh info`() {
+        // E.g. an entry queued minutes after it was published, whose URLs are refused when it plays
         val live = youtubeInfo().apply { streamType = StreamType.LIVE_STREAM }
-        assertEquals(Recovery.NONE, fallback.onHttpError(PlayQueueItem(live), live, httpError(403)))
+        for (info in listOf(youtubeInfo().apply { hlsUrl = "" }, live)) {
+            val item = PlayQueueItem(info)
+            assertEquals(Recovery.REFRESH, fallback.onHttpError(item, info, httpError(403)))
+            assertFalse("Nothing to switch to", fallback.isEnabled(item))
+            assertNull(fallback.resolve(item, info, videoTag(info, "720p")))
+            assertEquals(Recovery.NONE, fallback.onHttpError(item, info, httpError(403)))
+        }
+    }
 
-        val noHls = youtubeInfo().apply { hlsUrl = "" }
-        assertEquals(Recovery.NONE, fallback.onHttpError(PlayQueueItem(noHls), noHls, httpError(403)))
+    @Test
+    fun `A refreshed entry can still switch to HLS once its fresh info has it`() {
+        val stale = youtubeInfo().apply { hlsUrl = "" }
+        val item = PlayQueueItem(stale)
+        assertEquals(Recovery.REFRESH, fallback.onHttpError(item, stale, httpError(403)))
+
+        val fresh = youtubeInfo()
+        assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, fresh, httpError(403)))
+        assertNotNull(fallback.resolve(item, fresh, videoTag(fresh, "720p")))
+        assertEquals(Recovery.NONE, fallback.onHttpError(item, fresh, httpError(403)))
+    }
+
+    @Test
+    fun `Only YouTube 403s are handled`() {
+        val youtube = youtubeInfo()
+        assertEquals(Recovery.NONE, fallback.onHttpError(PlayQueueItem(youtube), youtube, httpError(404)))
 
         val other = StreamInfo(
             ServiceList.SoundCloud.serviceId,

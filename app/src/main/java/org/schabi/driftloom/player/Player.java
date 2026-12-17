@@ -1541,7 +1541,13 @@ public final class Player implements PlaybackListener, Listener {
     public void onPlayerError(@NonNull final PlaybackException error) {
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
-        saveStreamProgressState();
+        // When the player has just moved on to the next queue entry, currentMetadata still
+        // describes the entry which ended and is already saved as completed, while the position
+        // is the next entry's
+        if (!exoPlayerIsNull() && MediaItemTag.from(simpleExoPlayer.getCurrentMediaItem())
+                .map(tag -> tag == currentMetadata).orElse(false)) {
+            saveStreamProgressState();
+        }
         boolean isCatchableException = false;
 
         switch (error.errorCode) {
@@ -1554,24 +1560,35 @@ public final class Player implements PlaybackListener, Listener {
                 onBuffering();
                 break;
             case ERROR_CODE_IO_BAD_HTTP_STATUS:
-                final YoutubeHlsFallback.Recovery recovery = currentItem == null
+                // The failing entry is the one the player is on. When the player has just moved
+                // on to the next queue entry, currentItem and currentMetadata still describe the
+                // entry which ended, since this error arrives before they are updated.
+                final int failedIndex = exoPlayerIsNull() || playQueue == null
+                        ? C.INDEX_UNSET : simpleExoPlayer.getCurrentMediaItemIndex();
+                @Nullable final PlayQueueItem failedItem = failedIndex == C.INDEX_UNSET
+                        ? null : playQueue.getItem(failedIndex);
+                final YoutubeHlsFallback.Recovery recovery = failedItem == null
                         ? YoutubeHlsFallback.Recovery.NONE
-                        : getCurrentStreamInfo()
-                                .filter(info -> currentItem.getUrl().equals(info.getUrl()))
+                        : MediaItemTag.from(simpleExoPlayer.getCurrentMediaItem())
+                                .flatMap(MediaItemTag::getMaybeStreamInfo)
+                                .filter(info -> failedItem.getUrl().equals(info.getUrl()))
                                 .map(info -> youtubeHlsFallback.onHttpError(
-                                        currentItem, info, error))
+                                        failedItem, info, error))
                                 .orElse(YoutubeHlsFallback.Recovery.NONE);
                 if (recovery != YoutubeHlsFallback.Recovery.NONE) {
-                    if (recovery == YoutubeHlsFallback.Recovery.REFRESH_HLS) {
-                        // The HLS manifest was rejected as well, most likely because the cached
-                        // stream info expired: extract it again before the last attempt
-                        Log.i(TAG, "YouTube HTTP 403 on HLS: retrying with fresh stream info");
-                        InfoCache.getInstance().removeInfo(currentItem.getServiceId(),
-                                currentItem.getUrl(), InfoCache.Type.STREAM);
+                    if (recovery == YoutubeHlsFallback.Recovery.REFRESH) {
+                        // The URLs of this stream info are no longer accepted (or it has no HLS
+                        // stream to switch to): extract it again before the last attempt
+                        Log.i(TAG, "YouTube HTTP 403: retrying with fresh stream info");
+                        InfoCache.getInstance().removeInfo(failedItem.getServiceId(),
+                                failedItem.getUrl(), InfoCache.Type.STREAM);
                     } else {
                         Log.i(TAG, "YouTube HTTP 403: resuming this queue item using HLS");
                     }
                     isCatchableException = true;
+                    if (playQueue.getIndex() != failedIndex) {
+                        playQueue.setIndex(failedIndex);
+                    }
                     setRecovery();
                     reloadPlayQueueManager();
                     break;

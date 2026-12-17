@@ -37,11 +37,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Tries an alternative YouTube transport after a media HTTP 403.
+ * Recovers YouTube playback after a media HTTP 403.
  *
- * <p>Each queue entry gets one switch to HLS. If the HLS source is rejected as well (typically
- * because the cached stream info, and with it the manifest URL, expired), the entry gets one more
- * attempt with freshly extracted info before the error is treated as a source error.</p>
+ * <p>Each queue entry gets one switch to HLS, which YouTube keeps serving when it stops serving
+ * the regular streams. Each entry also gets one attempt with freshly extracted stream info: when
+ * it has no HLS stream, or when its HLS source is rejected too. That is typically because the
+ * stream info, and with it every URL in it, is no longer accepted, e.g. for an entry which was
+ * prepared long before its turn in the queue. After both, the error is treated as a source
+ * error.</p>
  *
  * <p>The HLS source plays at the quality selected for the regular streams and carries the same
  * quality information, so the quality shown and chosen in the player keeps its meaning after the
@@ -58,8 +61,8 @@ public final class YoutubeHlsFallback {
         NONE,
         /** Switch this queue entry to its HLS stream. */
         USE_HLS,
-        /** The HLS stream was rejected too: extract the stream info again and retry once. */
-        REFRESH_HLS
+        /** Extract the stream info again and retry once with what it offers. */
+        REFRESH
     }
 
     private final PlayerDataSource dataSource;
@@ -77,17 +80,16 @@ public final class YoutubeHlsFallback {
     @NonNull
     public Recovery onHttpError(final PlayQueueItem item, final StreamInfo info,
                                 final PlaybackException error) {
-        if (info.getServiceId() != ServiceList.YouTube.getServiceId()
-                || info.getStreamType() != StreamType.VIDEO_STREAM
-                || info.getHlsUrl() == null || info.getHlsUrl().isEmpty()
-                || !isForbidden(error)) {
+        if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isForbidden(error)) {
             return Recovery.NONE;
         }
-        if (enabledItems.add(item)) {
+        final boolean hasHls = info.getStreamType() == StreamType.VIDEO_STREAM
+                && info.getHlsUrl() != null && !info.getHlsUrl().isEmpty();
+        if (hasHls && enabledItems.add(item)) {
             return Recovery.USE_HLS;
         }
         if (refreshedItems.add(item)) {
-            return Recovery.REFRESH_HLS;
+            return Recovery.REFRESH;
         }
         return Recovery.NONE;
     }

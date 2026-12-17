@@ -295,9 +295,10 @@ upstream links and legal attribution also retain their original names.
 ## Implementation status
 
 - Android app rebranded as DriftLoom, including application IDs, resources, and source namespaces.
-- YouTube HTTP 403 recovery: retry eligible videos with the available HLS stream once per queue item.
-  The HLS stream plays at the selected quality, so the quality selector and the total length stay
-  in the player after the switch.
+- YouTube HTTP 403 recovery, each once per queue item: switch a video to its HLS stream, and fetch its
+  stream details again (when it has no HLS stream, or when HLS is refused too). The HLS stream plays at the
+  selected quality, so the quality selector and the total length stay in the player after the switch. A
+  refusal right at the hand-over to the next queue item is handled for that item, not for the one that ended.
 - Regression coverage for the playback recovery is included in the Android instrumentation tests.
 - iOS 15+ native app with NewPipe-style main menu, configurable home tabs, compact rows, and search history.
   The home toolbar follows NewPipe: the open tab's name on the accent colour, and a fixed row of tab icons

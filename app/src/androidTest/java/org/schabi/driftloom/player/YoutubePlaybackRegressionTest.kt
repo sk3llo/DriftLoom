@@ -39,10 +39,10 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 @RunWith(AndroidJUnit4::class)
 class YoutubePlaybackRegressionTest {
     @Test
-    fun videoRecoversFrom403At59Seconds() = checkPlayback(audioOnly = false)
+    fun videoRecoversFrom403() = checkPlayback(audioOnly = false)
 
     @Test
-    fun backgroundAudioRecoversFrom403At59Seconds() = checkPlayback(audioOnly = true)
+    fun backgroundAudioRecoversFrom403() = checkPlayback(audioOnly = true)
 
     private fun httpError(code: Int) = ExoPlaybackException.createForSource(
         HttpDataSource.InvalidResponseCodeException(
@@ -80,7 +80,7 @@ class YoutubePlaybackRegressionTest {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         var bound = false
         try {
-            val queue = SinglePlayQueue(info, 50_000)
+            val queue = SinglePlayQueue(info, 10_000)
             val intent = NavigationHelper.getPlayerIntent(
                 context,
                 PlayerService::class.java,
@@ -107,14 +107,17 @@ class YoutubePlaybackRegressionTest {
                     val exo = player.exoPlayer ?: return@runOnMainSync
                     exo.volume = 0f
                     lastPosition = exo.currentPosition
-                    if (!injected && player.isPlaying && lastPosition >= 55_000) {
+                    if (!injected && player.isPlaying && lastPosition >= 15_000) {
                         // Inject the same HTTP exception as the device report. This exercises the
                         // real Player callback, queue reload, position recovery and HLS source.
-                        exo.seekTo(59_000)
+                        // It is injected well before the one-minute mark, where YouTube refuses
+                        // some regular streams by itself: a real error at the same moment would
+                        // use up the second recovery too.
+                        exo.seekTo(20_000)
                         injected = true
                         player.onPlayerError(httpError(403))
                     }
-                    if (injected && lastPosition >= 100_000 && player.isPlaying) {
+                    if (injected && lastPosition >= 75_000 && player.isPlaying) {
                         assertEquals("Recovery skipped the queue item", 0, checkNotNull(player.playQueue).index)
                         assertEquals(info.url, player.currentStreamInfo.orElseThrow().url)
                         val mediaItem = checkNotNull(exo.currentMediaItem)
@@ -153,7 +156,7 @@ class YoutubePlaybackRegressionTest {
                 SystemClock.sleep(2000)
             }
             assertTrue("Playback never reached the injection point: $lastPosition", injected)
-            assertTrue("Playback did not recover past 100 seconds: $lastPosition", reachedTarget)
+            assertTrue("Playback did not recover past 75 seconds: $lastPosition", reachedTarget)
         } finally {
             instrumentation.runOnMainSync { service?.destroyPlayerAndStopService() }
             if (bound) context.unbindService(connection)
