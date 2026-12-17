@@ -136,4 +136,12 @@ public final class StreamInfoTag implements MediaItemTag {
     public StreamInfoTag withExtras(@NonNull final Object extra) {
         return new StreamInfoTag(streamInfo, quality, audioTrack, extra);
     }
+
+    /**
+     * @return a tag for the same stream info and video quality without the audio streams, for a
+     * source whose audio is not one of them
+     */
+    public StreamInfoTag withoutAudioTrack() {
+        return new StreamInfoTag(streamInfo, quality, null, extras);
+    }
 }

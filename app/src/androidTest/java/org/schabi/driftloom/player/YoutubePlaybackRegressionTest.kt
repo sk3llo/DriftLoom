@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +26,7 @@ import org.junit.runner.RunWith
 import org.schabi.driftloom.MainActivity
 import org.schabi.driftloom.player.mediaitem.MediaItemTag
 import org.schabi.driftloom.player.playqueue.SinglePlayQueue
+import org.schabi.driftloom.player.ui.VideoPlayerUi
 import org.schabi.driftloom.util.InfoCache
 import org.schabi.driftloom.util.NavigationHelper
 import org.schabi.newpipe.extractor.ServiceList
@@ -84,13 +86,19 @@ class YoutubePlaybackRegressionTest {
                 PlayerService::class.java,
                 queue,
                 PlayerIntentType.AllOthers
-            ).putExtra(Player.PLAYER_TYPE, if (audioOnly) PlayerType.AUDIO else PlayerType.MAIN)
-            context.startForegroundService(intent)
+            ).putExtra(Player.PLAYER_TYPE, PlayerType.AUDIO)
+            if (audioOnly) {
+                context.startForegroundService(intent)
+            } else {
+                // The picture is only played while the video's page shows the player
+                scenario.onActivity { NavigationHelper.playOnMainPlayer(it, queue) }
+            }
             bound = context.bindService(bindIntent, connection, Context.BIND_AUTO_CREATE)
             assertTrue("Could not bind playback service", bound)
             assertTrue("Playback service did not connect", connected.await(20, TimeUnit.SECONDS))
             var injected = false
             var reachedTarget = false
+            var shownQuality = ""
             var lastPosition = 0L
             val deadline = SystemClock.elapsedRealtime() + 150_000
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -109,15 +117,38 @@ class YoutubePlaybackRegressionTest {
                     if (injected && lastPosition >= 100_000 && player.isPlaying) {
                         assertEquals("Recovery skipped the queue item", 0, checkNotNull(player.playQueue).index)
                         assertEquals(info.url, player.currentStreamInfo.orElseThrow().url)
-                        assertTrue(
-                            "Expected HLS metadata after recovery",
-                            MediaItemTag.from(exo.currentMediaItem).orElseThrow()
-                                .maybeQuality.isEmpty
+                        val mediaItem = checkNotNull(exo.currentMediaItem)
+                        assertEquals(
+                            "Expected the HLS source after recovery",
+                            info.hlsUrl,
+                            mediaItem.localConfiguration?.uri.toString()
                         )
+                        val tag = MediaItemTag.from(mediaItem).orElseThrow()
+                        if (audioOnly) {
+                            assertTrue("Audio-only playback has no video quality", tag.maybeQuality.isEmpty)
+                        } else {
+                            // What the user sees: the quality selector and the total length stay,
+                            // and the picture has the quality shown
+                            val selected = checkNotNull(tag.maybeQuality.orElseThrow().selectedVideoStream)
+                            val binding = player.UIs().get(VideoPlayerUi::class.java).orElseThrow().binding
+                            assertEquals(View.VISIBLE, binding.qualityTextView.visibility)
+                            assertEquals(selected.resolution, binding.qualityTextView.text.toString())
+                            assertEquals(View.VISIBLE, binding.playbackEndTime.visibility)
+                            assertEquals(
+                                "The HLS variant must match the quality shown",
+                                selected.resolution.substringBefore('p').toInt(),
+                                exo.videoFormat?.height
+                            )
+                            shownQuality = "${selected.resolution} at ${exo.videoFormat?.height}p " +
+                                "${exo.videoFormat?.frameRate}fps ${exo.videoFormat?.codecs}"
+                        }
                         reachedTarget = true
                     }
                 }
-                Log.i("YoutubePlaybackRegression", "audioOnly=$audioOnly injected=$injected positionMs=$lastPosition")
+                Log.i(
+                    "YoutubePlaybackRegression",
+                    "audioOnly=$audioOnly injected=$injected positionMs=$lastPosition $shownQuality"
+                )
                 if (reachedTarget) break
                 SystemClock.sleep(2000)
             }

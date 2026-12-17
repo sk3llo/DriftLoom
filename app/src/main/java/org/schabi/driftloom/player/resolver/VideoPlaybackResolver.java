@@ -74,26 +74,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         final List<MediaSource> mediaSources = new ArrayList<>();
 
         // Create video stream source
-        final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
-                getPlayableStreams(info.getVideoStreams(), info.getServiceId()),
-                getPlayableStreams(info.getVideoOnlyStreams(), info.getServiceId()), false, true);
-        final List<AudioStream> audioStreamsList =
-                getFilteredAudioStreams(context, info.getAudioStreams());
-
-        final int videoIndex;
-        if (videoStreamsList.isEmpty()) {
-            videoIndex = -1;
-        } else if (playbackQuality == null) {
-            videoIndex = qualityResolver.getDefaultResolutionIndex(videoStreamsList);
-        } else {
-            videoIndex = qualityResolver.getOverrideResolutionIndex(videoStreamsList,
-                    getPlaybackQuality());
-        }
-
-        final int audioIndex =
-                ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
-        final MediaItemTag tag =
-                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList, audioIndex);
+        final MediaItemTag tag = selectStreams(info);
         @Nullable final VideoStream video = tag.getMaybeQuality()
                 .map(MediaItemTag.Quality::getSelectedVideoStream)
                 .orElse(null);
@@ -166,6 +147,37 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         } else {
             return new MergingMediaSource(true, mediaSources.toArray(new MediaSource[0]));
         }
+    }
+
+    /**
+     * Selects the streams which playback of a stream info uses with the current quality and audio
+     * track choices.
+     *
+     * @param info the stream info to select from
+     * @return a tag with the info's sorted video streams and its audio streams, each with the
+     * selected one
+     */
+    @NonNull
+    public StreamInfoTag selectStreams(@NonNull final StreamInfo info) {
+        final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
+                getPlayableStreams(info.getVideoStreams(), info.getServiceId()),
+                getPlayableStreams(info.getVideoOnlyStreams(), info.getServiceId()), false, true);
+        final List<AudioStream> audioStreamsList =
+                getFilteredAudioStreams(context, info.getAudioStreams());
+
+        final int videoIndex;
+        if (videoStreamsList.isEmpty()) {
+            videoIndex = -1;
+        } else if (playbackQuality == null) {
+            videoIndex = qualityResolver.getDefaultResolutionIndex(videoStreamsList);
+        } else {
+            videoIndex = qualityResolver.getOverrideResolutionIndex(videoStreamsList,
+                    getPlaybackQuality());
+        }
+
+        final int audioIndex =
+                ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
+        return StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList, audioIndex);
     }
 
     /**

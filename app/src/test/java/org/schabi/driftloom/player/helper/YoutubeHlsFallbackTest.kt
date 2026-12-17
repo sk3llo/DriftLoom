@@ -18,19 +18,25 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.schabi.driftloom.player.helper.YoutubeHlsFallback.Recovery
+import org.schabi.driftloom.player.mediaitem.MediaItemTag
+import org.schabi.driftloom.player.mediaitem.StreamInfoTag
 import org.schabi.driftloom.player.playqueue.PlayQueueItem
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.stream.VideoStream
 
 class YoutubeHlsFallbackTest {
     private lateinit var uri: MockedStatic<Uri>
@@ -108,31 +114,134 @@ class YoutubeHlsFallbackTest {
     }
 
     @Test
-    fun `Disabling restores the regular streams and allows a later fallback`() {
-        val info = youtubeInfo()
-        val item = PlayQueueItem(info)
-        fallback.onHttpError(item, info, httpError(403))
-        fallback.onHttpError(item, info, httpError(403))
-
-        fallback.disable(item)
-        assertFalse(fallback.isEnabled(item))
-        assertNull(fallback.resolve(item, info, false))
-        assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, info, httpError(403)))
-    }
-
-    @Test
     fun `Only enabled entries resolve to the HLS source`() {
         val info = youtubeInfo()
         val item = PlayQueueItem(info)
-        assertNull(fallback.resolve(item, info, false))
+        assertNull(fallback.resolve(item, info, videoTag(info, "720p60")))
+        assertNull(fallback.resolve(item, info, null))
         verify(factory, never()).createMediaSource(any(MediaItem::class.java))
 
         fallback.onHttpError(item, info, httpError(403))
-        assertNotNull(fallback.resolve(item, info, false))
-        verify(factory, never()).setPlaylistParserFactory(any())
+        assertNotNull(fallback.resolve(item, info, videoTag(info, "720p60")))
+        assertNotNull(fallback.resolve(item, info, null))
+        verify(factory, times(2)).createMediaSource(any(MediaItem::class.java))
+    }
 
-        assertNotNull(fallback.resolve(item, info, true))
+    @Test
+    fun `The video source keeps the selected quality for the player and plays at it`() {
+        val info = youtubeInfo()
+        val item = PlayQueueItem(info)
+        fallback.onHttpError(item, info, httpError(403))
+
+        fallback.resolve(item, info, videoTag(info, "1080p", "720p60", selected = 1))
         verify(factory).setPlaylistParserFactory(any())
+        val quality = MediaItemTag.from(createdMediaItem()).orElseThrow().maybeQuality.orElseThrow()
+        assertEquals("720p60", quality.selectedVideoStream?.resolution)
+        assertEquals(2, quality.sortedVideoStreams.size)
+        assertTrue(
+            "The HLS audio is not one of the info's audio streams",
+            MediaItemTag.from(createdMediaItem()).orElseThrow().maybeAudioTrack.isEmpty
+        )
+    }
+
+    @Test
+    fun `Without a selectable video stream the player adapts the quality itself`() {
+        val info = youtubeInfo()
+        val item = PlayQueueItem(info)
+        fallback.onHttpError(item, info, httpError(403))
+
+        fallback.resolve(item, info, videoTag(info, selected = -1))
+        verify(factory, never()).setPlaylistParserFactory(any())
+        assertTrue(MediaItemTag.from(createdMediaItem()).orElseThrow().maybeQuality.isEmpty)
+    }
+
+    @Test
+    fun `The audio-only source has no quality and keeps one variant`() {
+        val info = youtubeInfo()
+        val item = PlayQueueItem(info)
+        fallback.onHttpError(item, info, httpError(403))
+
+        fallback.resolve(item, info, null)
+        verify(factory).setPlaylistParserFactory(any())
+        assertTrue(MediaItemTag.from(createdMediaItem()).orElseThrow().maybeQuality.isEmpty)
+    }
+
+    @Test
+    fun `The wanted height and kind of frame rate select the variants`() {
+        val playlist = playlist(
+            variant(100_000, 144, 30f),
+            variant(900_000, 360, 30f),
+            variant(2_500_000, 720, 30f),
+            variant(2_000_000, 720, 30f),
+            variant(4_000_000, 720, 60f),
+            variant(6_000_000, 1080, 60f)
+        )
+
+        assertEquals(listOf(4_000_000), bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 720, 60)))
+        assertEquals(
+            "All variants of the quality stay, e.g. one per codec",
+            listOf(2_500_000, 2_000_000),
+            bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 720, 30))
+        )
+        assertEquals(
+            "An unknown frame rate counts as a standard one",
+            listOf(2_500_000, 2_000_000),
+            bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 720, 0))
+        )
+        assertEquals(
+            "The other kind of frame rate is used if the wanted one is missing",
+            listOf(6_000_000),
+            bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 1080, 30))
+        )
+    }
+
+    @Test
+    fun `A missing height falls back to the next lower one, then to the lowest`() {
+        val playlist = playlist(
+            variant(900_000, 360, 30f),
+            variant(100_000, 144, 30f),
+            variant(6_000_000, 1080, 30f),
+            variant(2_500_000, 720, 30f)
+        )
+
+        assertEquals(listOf(900_000), bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 480, 30)))
+        assertEquals(listOf(6_000_000), bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 2160, 60)))
+        assertEquals(listOf(100_000), bitrates(YoutubeHlsFallback.keepVariantsOfQuality(playlist, 100, 30)))
+    }
+
+    @Test
+    fun `Filtering by quality keeps the audio and subtitle renditions`() {
+        val filtered = YoutubeHlsFallback.keepVariantsOfQuality(
+            playlist(variant(900_000, 360, 30f), variant(2_500_000, 720, 30f)),
+            720,
+            30
+        )
+        assertEquals(2, filtered.audios.size)
+        assertEquals(1, filtered.subtitles.size)
+    }
+
+    @Test
+    fun `A playlist without a choice or without heights is left as it is`() {
+        val single = playlist(variant(2_500_000, 720, 30f))
+        assertSame(single, YoutubeHlsFallback.keepVariantsOfQuality(single, 360, 30))
+
+        val unknownHeights = playlist(variant(900_000), variant(2_500_000))
+        assertSame(unknownHeights, YoutubeHlsFallback.keepVariantsOfQuality(unknownHeights, 720, 30))
+
+        val known = playlist(variant(900_000, 360, 30f), variant(2_500_000, 720, 30f))
+        assertSame(known, YoutubeHlsFallback.keepVariantsOfQuality(known, 0, 30))
+    }
+
+    @Test
+    fun `The height and frame rate are read from the resolution when the stream lacks them`() {
+        assertEquals(720, YoutubeHlsFallback.heightOf(videoStream("720p60")))
+        assertEquals(60, YoutubeHlsFallback.frameRateOf(videoStream("720p60")))
+        assertEquals(1080, YoutubeHlsFallback.heightOf(videoStream("1080p")))
+        assertEquals(0, YoutubeHlsFallback.frameRateOf(videoStream("1080p")))
+        assertEquals(2160, YoutubeHlsFallback.heightOf(videoStream("2160p60 HDR")))
+        assertEquals(60, YoutubeHlsFallback.frameRateOf(videoStream("2160p60 HDR")))
+        assertEquals(0, YoutubeHlsFallback.heightOf(videoStream("unknown")))
+        assertEquals(0, YoutubeHlsFallback.frameRateOf(videoStream("unknown")))
     }
 
     @Test
@@ -184,14 +293,51 @@ class YoutubeHlsFallbackTest {
         0
     ).apply { hlsUrl = HLS_URL }
 
-    private fun variant(bitrate: Int) = HlsMultivariantPlaylist.Variant(
+    private fun variant(
+        bitrate: Int,
+        height: Int = Format.NO_VALUE,
+        frameRate: Float = Format.NO_VALUE.toFloat()
+    ) = HlsMultivariantPlaylist.Variant(
         mock(Uri::class.java),
-        Format.Builder().setPeakBitrate(bitrate).build(),
+        Format.Builder().setPeakBitrate(bitrate).setHeight(height).setFrameRate(frameRate).build(),
         null,
         "audio",
         null,
         null
     )
+
+    private fun playlist(vararg variants: HlsMultivariantPlaylist.Variant) = HlsMultivariantPlaylist(
+        "https://example.invalid/master.m3u8",
+        emptyList(),
+        variants.toList(),
+        emptyList(),
+        listOf(rendition("en"), rendition("de")),
+        listOf(rendition("en")),
+        emptyList(),
+        null,
+        null,
+        false,
+        emptyMap(),
+        emptyList()
+    )
+
+    private fun bitrates(playlist: HlsMultivariantPlaylist) = playlist.variants.map { it.format.bitrate }
+
+    private fun videoStream(resolution: String) = VideoStream.Builder()
+        .setId(resolution)
+        .setContent("https://example.invalid/$resolution", true)
+        .setIsVideoOnly(true)
+        .setMediaFormat(MediaFormat.MPEG_4)
+        .setResolution(resolution)
+        .build()
+
+    private fun videoTag(info: StreamInfo, vararg resolutions: String, selected: Int = 0) = StreamInfoTag.of(info, resolutions.map { videoStream(it) }, selected, emptyList(), -1)
+
+    private fun createdMediaItem(): MediaItem {
+        val captor = ArgumentCaptor.forClass(MediaItem::class.java)
+        verify(factory).createMediaSource(captor.capture())
+        return captor.value
+    }
 
     private fun rendition(language: String) = HlsMultivariantPlaylist.Rendition(
         mock(Uri::class.java),

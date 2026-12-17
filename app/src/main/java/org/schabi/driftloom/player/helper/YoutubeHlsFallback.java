@@ -5,6 +5,7 @@ import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.offline.StreamKey;
 import com.google.android.exoplayer2.source.MediaSource;
@@ -20,6 +21,8 @@ import com.google.android.exoplayer2.upstream.ParsingLoadable;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
+import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.driftloom.player.mediaitem.MediaItemTag;
 import org.schabi.driftloom.player.mediaitem.StreamInfoTag;
 import org.schabi.driftloom.player.playqueue.PlayQueueItem;
 
@@ -29,6 +32,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Tries an alternative YouTube transport after a media HTTP 403.
@@ -36,8 +42,17 @@ import java.util.WeakHashMap;
  * <p>Each queue entry gets one switch to HLS. If the HLS source is rejected as well (typically
  * because the cached stream info, and with it the manifest URL, expired), the entry gets one more
  * attempt with freshly extracted info before the error is treated as a source error.</p>
+ *
+ * <p>The HLS source plays at the quality selected for the regular streams and carries the same
+ * quality information, so the quality shown and chosen in the player keeps its meaning after the
+ * switch.</p>
  */
 public final class YoutubeHlsFallback {
+    /** Frame rates above this many frames per second count as high, e.g. 50 and 60. */
+    private static final int HIGH_FRAME_RATE_ABOVE = 40;
+    /** The height and the optional frame rate at the start of a resolution such as 720p60. */
+    private static final Pattern RESOLUTION = Pattern.compile("^(\\d+)p(\\d+)?");
+
     public enum Recovery {
         /** Not a recoverable YouTube 403: handle the error as before. */
         NONE,
@@ -82,38 +97,41 @@ public final class YoutubeHlsFallback {
     }
 
     /**
-     * Returns the entry to its regular streams, e.g. after the user picked a quality explicitly.
-     * A later 403 can switch it to HLS again.
-     *
-     * @param item the queue entry to reset
-     */
-    public void disable(@Nullable final PlayQueueItem item) {
-        if (item != null) {
-            enabledItems.remove(item);
-            refreshedItems.remove(item);
-        }
-    }
-
-    /**
-     * @param item      the queue entry being resolved
-     * @param info      its stream info
-     * @param audioOnly whether only the audio is played; the lowest video variant is then
-     *                  selected, since disabling the video renderer doesn't stop HLS from
-     *                  downloading the variant's video segments
+     * @param item     the queue entry being resolved
+     * @param info     its stream info
+     * @param videoTag the tag of the entry's regular video source, whose selected video stream
+     *                 sets the quality to play; {@code null} if only the audio is played. The
+     *                 lowest video variant is then selected, since disabling the video renderer
+     *                 doesn't stop HLS from downloading the variant's video segments
      * @return the HLS source if this entry uses the fallback, otherwise {@code null}
      */
     @Nullable
     public MediaSource resolve(final PlayQueueItem item, final StreamInfo info,
-                               final boolean audioOnly) {
+                               @Nullable final StreamInfoTag videoTag) {
         if (!enabledItems.contains(item) || info.getHlsUrl() == null
                 || info.getHlsUrl().isEmpty()) {
             return null;
         }
         final HlsMediaSource.Factory factory = dataSource.getYoutubeHlsMediaSourceFactory();
-        if (audioOnly) {
-            factory.setPlaylistParserFactory(new LowestVariantParserFactory());
+        @Nullable final VideoStream selected = videoTag == null ? null : videoTag.getMaybeQuality()
+                .map(MediaItemTag.Quality::getSelectedVideoStream).orElse(null);
+        final StreamInfoTag tag;
+        if (videoTag == null) {
+            tag = StreamInfoTag.of(info);
+            factory.setPlaylistParserFactory(
+                    new FilteringParserFactory(YoutubeHlsFallback::keepLowestVariant));
+        } else if (selected == null) {
+            // No regular video stream to take the quality from: let the player adapt it
+            tag = StreamInfoTag.of(info);
+        } else {
+            // The audio comes from the playlist's renditions, not from the info's audio streams
+            tag = videoTag.withoutAudioTrack();
+            final int height = heightOf(selected);
+            final int frameRate = frameRateOf(selected);
+            factory.setPlaylistParserFactory(new FilteringParserFactory(
+                    playlist -> keepVariantsOfQuality(playlist, height, frameRate)));
         }
-        return factory.createMediaSource(StreamInfoTag.of(info).asMediaItem().buildUpon()
+        return factory.createMediaSource(tag.asMediaItem().buildUpon()
                 .setUri(info.getHlsUrl()).build());
     }
 
@@ -148,14 +166,115 @@ public final class YoutubeHlsFallback {
         }
         final List<StreamKey> keys = new ArrayList<>();
         keys.add(new StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, lowest));
-        for (int i = 0; i < playlist.audios.size(); i++) {
-            keys.add(new StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_AUDIO, i));
-        }
+        addAllKeys(keys, HlsMultivariantPlaylist.GROUP_INDEX_AUDIO, playlist.audios.size());
         return playlist.copy(keys);
     }
 
-    private static final class LowestVariantParserFactory implements HlsPlaylistParserFactory {
+    /**
+     * Keeps the variants of a multivariant playlist which have the wanted quality, together with
+     * all of its alternative audio and subtitle renditions.
+     *
+     * <p>The wanted height is used if the playlist has it. Otherwise the next lower one is used,
+     * or the lowest one if all are higher. Among the variants of that height, those with the
+     * wanted kind of frame rate (high as in 60 fps, or standard) are kept if there are any.</p>
+     *
+     * @param playlist  the parsed multivariant playlist
+     * @param height    the wanted video height in pixels, or 0 if unknown
+     * @param frameRate the wanted frame rate, or 0 if unknown
+     * @return the filtered playlist, or the same one if there is nothing to choose from or the
+     * heights are unknown
+     */
+    @NonNull
+    static HlsMultivariantPlaylist keepVariantsOfQuality(
+            @NonNull final HlsMultivariantPlaylist playlist, final int height,
+            final int frameRate) {
+        if (height <= 0 || playlist.variants.size() <= 1) {
+            return playlist;
+        }
+        int closest = Format.NO_VALUE;
+        for (final HlsMultivariantPlaylist.Variant variant : playlist.variants) {
+            final int candidate = variant.format.height;
+            if (candidate <= 0) {
+                continue;
+            }
+            final boolean better = candidate <= height
+                    ? closest > height || candidate > closest
+                    : closest > height && candidate < closest;
+            if (closest == Format.NO_VALUE || better) {
+                closest = candidate;
+            }
+        }
+        if (closest == Format.NO_VALUE) {
+            return playlist;
+        }
+
+        final boolean highFrameRate = frameRate > HIGH_FRAME_RATE_ABOVE;
+        final List<Integer> ofHeight = new ArrayList<>();
+        final List<Integer> ofHeightAndFrameRate = new ArrayList<>();
+        for (int i = 0; i < playlist.variants.size(); i++) {
+            final Format format = playlist.variants.get(i).format;
+            if (format.height == closest) {
+                ofHeight.add(i);
+                if ((format.frameRate > HIGH_FRAME_RATE_ABOVE) == highFrameRate) {
+                    ofHeightAndFrameRate.add(i);
+                }
+            }
+        }
+
+        final List<StreamKey> keys = new ArrayList<>();
+        for (final int i : ofHeightAndFrameRate.isEmpty() ? ofHeight : ofHeightAndFrameRate) {
+            keys.add(new StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, i));
+        }
+        addAllKeys(keys, HlsMultivariantPlaylist.GROUP_INDEX_AUDIO, playlist.audios.size());
+        addAllKeys(keys, HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE, playlist.subtitles.size());
+        return playlist.copy(keys);
+    }
+
+    /**
+     * @param stream a video stream
+     * @return its height in pixels, taken from its resolution (e.g. 720p60) if the stream doesn't
+     * state it, or 0 if unknown
+     */
+    static int heightOf(@NonNull final VideoStream stream) {
+        return stream.getHeight() > 0 ? stream.getHeight() : fromResolution(stream, 1);
+    }
+
+    /**
+     * @param stream a video stream
+     * @return its frame rate, taken from its resolution (e.g. 720p60) if the stream doesn't state
+     * it, or 0 if unknown
+     */
+    static int frameRateOf(@NonNull final VideoStream stream) {
+        return stream.getFps() > 0 ? stream.getFps() : fromResolution(stream, 2);
+    }
+
+    private static int fromResolution(@NonNull final VideoStream stream, final int group) {
+        final Matcher matcher = RESOLUTION.matcher(stream.getResolution());
+        if (!matcher.find() || matcher.group(group) == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(matcher.group(group));
+        } catch (final NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static void addAllKeys(final List<StreamKey> keys, final int groupIndex,
+                                   final int count) {
+        for (int i = 0; i < count; i++) {
+            keys.add(new StreamKey(groupIndex, i));
+        }
+    }
+
+    /** Parses playlists as usual and passes the multivariant playlist through a filter. */
+    private static final class FilteringParserFactory implements HlsPlaylistParserFactory {
         private final HlsPlaylistParserFactory base = new DefaultHlsPlaylistParserFactory();
+        private final UnaryOperator<HlsMultivariantPlaylist> filter;
+
+        FilteringParserFactory(final UnaryOperator<HlsMultivariantPlaylist> filter) {
+            this.filter = filter;
+        }
 
         @NonNull
         @Override
@@ -164,7 +283,7 @@ public final class YoutubeHlsFallback {
             return (final Uri uri, final InputStream inputStream) -> {
                 final HlsPlaylist playlist = parser.parse(uri, inputStream);
                 return playlist instanceof HlsMultivariantPlaylist
-                        ? keepLowestVariant((HlsMultivariantPlaylist) playlist) : playlist;
+                        ? filter.apply((HlsMultivariantPlaylist) playlist) : playlist;
             };
         }
 

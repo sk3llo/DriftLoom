@@ -104,6 +104,7 @@ import org.schabi.driftloom.player.helper.PlayerDataSource;
 import org.schabi.driftloom.player.helper.PlayerHelper;
 import org.schabi.driftloom.player.helper.YoutubeHlsFallback;
 import org.schabi.driftloom.player.mediaitem.MediaItemTag;
+import org.schabi.driftloom.player.mediaitem.StreamInfoTag;
 import org.schabi.driftloom.player.mediasession.MediaSessionPlayerUi;
 import org.schabi.driftloom.player.notification.NotificationPlayerUi;
 import org.schabi.driftloom.player.playback.MediaSourceManager;
@@ -2036,10 +2037,14 @@ public final class Player implements PlaybackListener, Listener {
     @Override // own playback listener
     @Nullable
     public MediaSource sourceOf(final PlayQueueItem item, final StreamInfo info) {
-        final MediaSource fallback = youtubeHlsFallback.resolve(item, info,
-                isAudioOnly || audioPlayerSelected());
-        if (fallback != null) {
-            return fallback;
+        if (youtubeHlsFallback.isEnabled(item)) {
+            // The fallback plays at the quality the regular source would use (see its class)
+            final StreamInfoTag videoTag = isAudioOnly || audioPlayerSelected()
+                    ? null : videoResolver.selectStreams(info);
+            final MediaSource fallback = youtubeHlsFallback.resolve(item, info, videoTag);
+            if (fallback != null) {
+                return fallback;
+            }
         }
         if (audioPlayerSelected()) {
             return audioResolver.resolve(info);
@@ -2395,10 +2400,6 @@ public final class Player implements PlaybackListener, Listener {
     public void setPlaybackQuality(@Nullable final String quality) {
         saveStreamProgressState();
         setRecovery();
-        // An explicit quality choice applies to the regular streams again
-        if (playQueue != null) {
-            youtubeHlsFallback.disable(playQueue.getItem());
-        }
         videoResolver.setPlaybackQuality(quality);
         reloadPlayQueueManager();
     }
