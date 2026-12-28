@@ -12,9 +12,9 @@ import tempfile
 from urllib.parse import quote, urlsplit
 import zipfile
 
-BUNDLE_ID = "net.driftloom.app.DriftLoom"
-REPOSITORY = "https://github.com/sk3llo/DriftLoom"
-ASSETS = "https://raw.githubusercontent.com/sk3llo/DriftLoom/main/"
+BUNDLE_ID = "com.innovails.driftloom"
+REPOSITORY = "https://github.com/innovails/DriftLoom"
+ASSETS = "https://raw.githubusercontent.com/innovails/DriftLoom/main/"
 
 
 def https_url(value):
@@ -57,10 +57,10 @@ def read_ipa(path, require_signed):
             if require_signed and values.get("get-task-allow"):
                 raise ValueError("PAL requires distribution signing, not a development build")
             if require_signed and info["CFBundleIdentifier"] in {BUNDLE_ID, BUNDLE_ID + ".Share"}:
-                if values.get("com.apple.security.application-groups") != ["group.net.driftloom.app.shared"]:
+                if values.get("com.apple.security.application-groups") != ["group.com.innovails.driftloom.shared"]:
                     raise ValueError("The app and Share extension need their matching signed App Group")
             entitlements.update(k for k, v in values.items() if v and k not in {"application-identifier", "com.apple.developer.team-identifier"})
-        if require_signed and (main.get("DriftLoomSharedAppGroup") != "group.net.driftloom.app.shared"
+        if require_signed and (main.get("DriftLoomSharedAppGroup") != "group.com.innovails.driftloom.shared"
                                or "com.apple.security.application-groups" not in entitlements):
             raise ValueError("The PAL app is missing its shared-link App Group")
         return main, {"entitlements": sorted(entitlements), "privacy": privacy}

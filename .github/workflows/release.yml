@@ -30,20 +30,26 @@ jobs:
           cache: 'gradle'
 
       - name: Restore the release keystore
+        id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.DRIFTLOOM_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::DRIFTLOOM_KEYSTORE_BASE64 secret is missing"; exit 1; fi
+          # ponytail: no keystore secret in this repo yet, so the release ships without an APK; set the
+          # DRIFTLOOM_KEYSTORE_* secrets to sign it again.
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::warning::DRIFTLOOM_KEYSTORE_BASE64 secret is missing; no APK in this release"; exit 0; fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/driftloom-release.jks"
           echo "DRIFTLOOM_KEYSTORE_FILE=$RUNNER_TEMP/driftloom-release.jks" >> "$GITHUB_ENV"
 
       - name: Build the signed release APK
+        if: steps.keystore.outputs.signed == 'true'
         env:
           DRIFTLOOM_KEYSTORE_PASSWORD: ${{ secrets.DRIFTLOOM_KEYSTORE_PASSWORD }}
           DRIFTLOOM_KEY_ALIAS: ${{ secrets.DRIFTLOOM_KEY_ALIAS }}
         run: ./gradlew :app:assembleRelease --stacktrace
 
       - name: Check the signature and name the APK
+        if: steps.keystore.outputs.signed == 'true'
         run: |
           rm -f "$RUNNER_TEMP/driftloom-release.jks"
           META=app/build/outputs/apk/release/output-metadata.json
@@ -59,6 +65,7 @@ jobs:
           echo "Android $VERSION_NAME, signed with the release key" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
+        if: steps.keystore.outputs.signed == 'true'
         with:
           name: android
           path: dist/*
@@ -96,15 +103,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Every artifact the build jobs made: ios always, android when the keystore secret is set.
       - uses: actions/download-artifact@v8
         with:
-          name: android
           path: dist
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: ios
-          path: dist
+          merge-multiple: true
 
       - name: Create a draft release
         env:

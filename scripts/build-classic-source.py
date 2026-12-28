@@ -59,8 +59,8 @@ def version_key(version):
 def build(repository, records):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Invalid repository")
-    if repository != "sk3llo/DriftLoom":
-        raise ValueError("This publisher is configured for sk3llo/DriftLoom")
+    if repository != "innovails/DriftLoom":
+        raise ValueError("This publisher is configured for innovails/DriftLoom")
     candidates = []
     for release in records:
         if release.get("draft") or release.get("prerelease"):
@@ -139,15 +139,15 @@ def write_site(result, output, source_url):
 <a class="button" href="altstore://source?url={quote(source_url, safe='')}">Add to AltStore Classic</a>
 <p>Or paste this address in your installer's Sources screen:</p><code>{escape(source_url)}</code>
 <p>Latest release: <strong>{escape(latest['version'])}</strong> · iOS {escape(latest['minOSVersion'])} or later.</p>
-<p><a href="https://github.com/sk3llo/DriftLoom/blob/main/docs/install-ios.md">Installation and refresh instructions</a> · <a href="{escape(latest['downloadURL'])}">Download IPA</a> · <a href="source.json">View source</a></p>
+<p><a href="https://github.com/innovails/DriftLoom/blob/main/docs/install-ios.md">Installation and refresh instructions</a> · <a href="{escape(latest['downloadURL'])}">Download IPA</a> · <a href="source.json">View source</a></p>
 <p><small>No paid Apple Developer membership is needed to publish this source. Users install with their own Apple account. Free accounts still require refreshing every seven days; a source makes updates easier but does not change Apple's signing limits.</small></p></main></html>'''
     (output / "index.html").write_text(page + "\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", default="sk3llo/DriftLoom")
-    parser.add_argument("--source-url", default="https://sk3llo.github.io/DriftLoom/source.json")
+    parser.add_argument("--repository", default="innovails/DriftLoom")
+    parser.add_argument("--source-url", default="https://innovails.github.io/DriftLoom/source.json")
     parser.add_argument("--output", type=Path, default=Path("build/classic-source"))
     args = parser.parse_args()
     try:

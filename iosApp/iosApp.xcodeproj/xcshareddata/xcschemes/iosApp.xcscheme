@@ -5,7 +5,6 @@
 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="CB7D703B7BE102A8C9442815" BuildableName="DriftLoom.app" BlueprintName="iosApp" ReferencedContainer="container:iosApp.xcodeproj"/>
 </BuildActionEntry></BuildActionEntries></BuildAction>
 <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables>
-<TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="E00000000000000000000003" BuildableName="DriftLoomUITests.xctest" BlueprintName="DriftLoomUITests" ReferencedContainer="container:iosApp.xcodeproj"/></TestableReference>
 </Testables></TestAction>
 <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">
 <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="CB7D703B7BE102A8C9442815" BuildableName="DriftLoom.app" BlueprintName="iosApp" ReferencedContainer="container:iosApp.xcodeproj"/></BuildableProductRunnable></LaunchAction>

@@ -56,6 +56,8 @@ public final class PlaybackSession: ObservableObject {
     /// Offline subtitles saved with a download, keyed by video ID.
     public var localSubtitles: ((String) -> (SubtitleTrack, [SubtitleCue])?)?
     public var localMedia: ((String) -> URL?)?
+    /// Peak bit rate of the variant saved in a downloaded HLS package, when known.
+    public var localPeakBitRate: ((String) -> Double?)?
     public var remembersPositions = true
     public var resumesPositions = true
     private let positions: PlaybackPositions?
@@ -137,6 +139,18 @@ public final class PlaybackSession: ObservableObject {
             } else { resolve(request, position: position) }
             loadSubtitles(videoID: request.videoID)
         } catch { phase = .failed(error.localizedDescription) }
+    }
+
+    /// A video already streaming when its download finishes switches to the file at the same position,
+    /// so it keeps playing and seeking offline.
+    public func switchToLocalMedia() {
+        guard let videoID, let current = video, !current.streamURL.isFileURL,
+              let url = localMedia?(videoID), url.isFileURL else { return }
+        let position = player.currentTime(), autoplay = phase == .playing || phase == .loading
+        generation = UUID(); resolveTask?.cancel(); resolveTask = nil
+        clearItemObservers(); player.pause(); player.replaceCurrentItem(with: nil)
+        install(ResolvedVideo(title: title, streamURL: url, usesHLS: url.pathExtension == "movpkg", description: current.description),
+                position: position, autoplay: autoplay)
     }
 
     public func open(_ item: BrowseItem) {
@@ -246,6 +260,8 @@ public final class PlaybackSession: ObservableObject {
     private func applyMaximumHeight(_ height: Int) {
         guard Self.resolutionChoices.contains(height) else { return }
         maximumHeight = height
+        // A download holds one rendition; capping it would make AVPlayer fetch another one from the network.
+        guard video?.streamURL.isFileURL != true else { return }
         player.currentItem?.preferredMaximumResolution = resolutionLimit
     }
     private var resolutionLimit: CGSize {
@@ -415,7 +431,12 @@ public final class PlaybackSession: ObservableObject {
         if let url = video.licenseURL, let token = video.licenseToken { fairPlay = FairPlayLicense(licenseURL: url, token: token) } else { fairPlay = nil }
         let source = asset ?? fairPlay.map { FairPlayAsset.make(url: video.streamURL, handler: $0) }
         let item = source.map { AVPlayerItem(asset: $0) } ?? AVPlayerItem(url: video.streamURL)
-        item.preferredMaximumResolution = resolutionLimit
+        item.preferredMaximumResolution = video.streamURL.isFileURL ? .zero : resolutionLimit
+        if video.streamURL.isFileURL {
+            // Offline, only what was saved may be chosen: the saved variant, and no automatic subtitle or
+            // audio renditions (YouTube marks its HLS subtitles AUTOSELECT, and they are not downloaded).
+            if let videoID, let rate = localPeakBitRate?(videoID), rate > 0 { item.preferredPeakBitRate = rate }
+        }
         itemObservation = item.observe(\.status, options: [.new]) { [weak self, weak item] _, _ in
             Task { @MainActor [weak self, weak item] in
                 guard let self, let item, self.player.currentItem === item else { return }
@@ -423,6 +444,10 @@ public final class PlaybackSession: ObservableObject {
                 else if item.status == .readyToPlay {
                     self.phase = .paused
                     if video.usesHLS { await self.selectHLSAudio(item) }
+                    // The app shows its own saved subtitles; HLS ones aren't in the download and would be fetched.
+                    if video.streamURL.isFileURL, let legible = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+                        item.select(nil, in: legible)
+                    }
                     if position.isNumeric && position.seconds > 0 {
                         await self.player.seek(to: position)
                     }
@@ -439,6 +464,9 @@ public final class PlaybackSession: ObservableObject {
                 self.failed(item)
             }
         }
+        // A local file has nothing to buffer; waiting for "enough" data only stalls it.
+        player.automaticallyWaitsToMinimizeStalling = !video.streamURL.isFileURL
+        player.appliesMediaSelectionCriteriaAutomatically = !video.streamURL.isFileURL
         player.replaceCurrentItem(with: item)
     }
 
@@ -446,10 +474,16 @@ public final class PlaybackSession: ObservableObject {
     /// iPhone would play YouTube's English dub; play the original (or the language chosen) instead.
     private func selectHLSAudio(_ item: AVPlayerItem) async {
         guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible), player.currentItem === item else { return }
+        // A downloaded package holds only the audio it was saved with; offer just that offline.
+        let available = (item.asset as? AVURLAsset)?.url.isFileURL == true
+            ? (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group) ?? [] : group.options
         var options: [String: AVMediaSelectionOption] = [:], tracks: [AudioTrack] = []
-        for option in group.options {
+        for option in available {
             let track = AudioTrack(option: option)
             if options[track.id] == nil { options[track.id] = option; tracks.append(track) }
+        }
+        if let first = available.first, !available.contains(where: { $0 == item.currentMediaSelection.selectedMediaOption(in: group) }) {
+            item.select(first, in: group)
         }
         guard tracks.count > 1 else { return }
         tracks = AudioTrack.ordered(tracks)

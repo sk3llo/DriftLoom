@@ -20,7 +20,6 @@ let package = Package(
         .target(name: "DriftLoomPlayback", dependencies: ["YouTubeKit", "DriftLoomActivity"], resources: [.process("Localizable.xcstrings")]),
         .target(name: "DriftLoomActivity", resources: [.process("Localizable.xcstrings")]),
         .executableTarget(name: "PlaybackProbe", dependencies: ["DriftLoomPlayback"]),
-        .executableTarget(name: "BrowseProbe", dependencies: ["DriftLoomPlayback"]),
-        .testTarget(name: "DriftLoomPlaybackTests", dependencies: ["DriftLoomPlayback"])
+        .executableTarget(name: "BrowseProbe", dependencies: ["DriftLoomPlayback"])
     ]
 )

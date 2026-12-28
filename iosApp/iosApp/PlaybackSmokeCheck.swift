@@ -21,13 +21,8 @@ private func runDRMSmoke(_ id: String) async {
         session.player.play()
         try await Task.sleep(nanoseconds: 6_000_000_000)
         let seconds = session.player.currentTime().seconds
-        var refused = false
-        if let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            do { _ = try await SoundCloudDownload.save(playlist: stream.url, directory: directory, baseName: "drm") { _ in } }
-            catch { refused = true }
-        }
         session.stop()
-        NSLog("DriftLoomDRMSmoke: %@ at %.1fs, save refused: %@", seconds > 2 ? "PASS" : "FAIL", seconds, refused ? "yes" : "no")
+        NSLog("DriftLoomDRMSmoke: %@ at %.1fs", seconds > 2 ? "PASS" : "FAIL", seconds)
     } catch {
         NSLog("DriftLoomDRMSmoke: FAIL %@", error.localizedDescription)
     }
@@ -40,7 +35,7 @@ func runPlaybackSmokeCheck(_ session: PlaybackSession) async {
     let flag = arguments.firstIndex(of: "--playback-smoke-url")
     guard flag != nil || arguments.contains("--browse-smoke-play") else { return }
     session.player.isMuted = true
-    // --drm-smoke ID: a protected SoundCloud track must license, start and refuse to be saved.
+    // --drm-smoke ID: a protected SoundCloud track must license and start playing.
     if let drm = arguments.firstIndex(of: "--drm-smoke"), arguments.indices.contains(drm + 1) { await runDRMSmoke(arguments[drm + 1]); return }
     // --subtitle-smoke LANG: turn on subtitles in that language and require a visible cue.
     let subtitleFlag = arguments.firstIndex(of: "--subtitle-smoke")

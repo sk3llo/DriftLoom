@@ -9,8 +9,8 @@ import Network
 @MainActor
 final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
-    static let fileSessionID = "net.driftloom.app.download.files"
-    static let hlsSessionID = "net.driftloom.app.download.hls"
+    static let fileSessionID = "com.innovails.driftloom.download.files"
+    static let hlsSessionID = "com.innovails.driftloom.download.hls"
     let library: DownloadLibrary
     private let bridge: DownloadDelegate
     private var files: URLSession!
@@ -132,31 +132,6 @@ final class DownloadManager: ObservableObject {
                 try Task.checkCancellation()
                 await self?.saveSubtitles(record, transfer: transfer)
                 guard let self, var current = self.matching(transfer), current.state == .preparing else { return }
-                if record.item.isSoundCloud {
-                    // A foreground transfer: SoundCloud's segments are joined into one file as they arrive.
-                    current.state = .downloading
-                    guard self.library.update(current) else { return }
-                    // Keep going briefly in the background; if iOS ends that time, stop cleanly so the
-                    // job, its Live Activity and its notification say what happened instead of stalling.
-                    var background = UIBackgroundTaskIdentifier.invalid
-                    background = UIApplication.shared.beginBackgroundTask(withName: "SoundCloud download") { [weak self] in
-                        self?.preparations[id]?.cancel(); self?.preparations[id] = nil
-                        self?.failed(transfer, message: String(localized: "Interrupted while DriftLoom was in the background. Retry to continue."))
-                        UIApplication.shared.endBackgroundTask(background); background = .invalid
-                    }
-                    defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
-                    let configuration = URLSessionConfiguration.ephemeral
-                    configuration.allowsCellularAccess = record.network != .wifiOnly
-                    configuration.waitsForConnectivity = true; configuration.httpCookieStorage = nil; configuration.urlCache = nil
-                    let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DriftLoom/Media")
-                    let file = try await SoundCloudDownload.save(playlist: source.url, directory: directory, baseName: id.uuidString + "-" + UUID().uuidString,
-                                                                 session: URLSession(configuration: configuration)) { [weak self] value in
-                        Task { @MainActor in self?.progress(transfer, value: value) }
-                    }
-                    await self.completed(transfer, location: file, hls: false)
-                    if self.records.first(where: { $0.id == id })?.transferID == record.transferID { self.preparations[id] = nil }
-                    return
-                }
                 var tasks: [URLSessionTask] = []
                 if source.choice.kind == .merged, let audioURL = source.audioURL {
                     let session = record.network == .wifiOnly ? self.wifiFiles! : self.files!
@@ -173,7 +148,18 @@ final class DownloadManager: ObservableObject {
                     guard duration.isNumeric, duration.seconds > 0 else { throw BrowseError.unavailable(String(localized: "Live streams cannot be saved as offline downloads.")) }
                     guard self.matching(transfer)?.state == .preparing else { return }
                     let session = record.network == .wifiOnly ? self.wifiHLS! : self.hls!
-                    guard let download = session.makeAssetDownloadTask(asset: asset, assetTitle: record.item.title, assetArtworkData: nil, options: nil) else { throw PlaybackError.noPlayableStream }
+                    let download: AVAssetDownloadTask
+                    if #available(iOS 16, *), let variant = try await Self.offlineVariant(asset) {
+                        // YouTube lists H.264 and VP9 variants up to 4K. Save exactly one H.264 variant and play that
+                        // same one offline, so the player never waits for a variant that is not on disk.
+                        let configuration = AVAssetDownloadConfiguration(asset: asset, title: record.item.title)
+                        configuration.primaryContentConfiguration.variantQualifiers = [AVAssetVariantQualifier(variant: variant)]
+                        download = session.makeAssetDownloadTask(downloadConfiguration: configuration)
+                        current.hlsPeakBitRate = variant.peakBitRate
+                    } else {
+                        guard let task = session.makeAssetDownloadTask(asset: asset, assetTitle: record.item.title, assetArtworkData: nil, options: nil) else { throw PlaybackError.noPlayableStream }
+                        download = task
+                    }
                     download.taskDescription = transfer; tasks = [download]
                 } else {
                     let session = record.network == .wifiOnly ? self.wifiFiles! : self.files!
@@ -250,6 +236,14 @@ final class DownloadManager: ObservableObject {
         current.subtitlePath = outcome.path; current.subtitleError = outcome.error
         _ = library.update(current)
     }
+    /// The best H.264 variant up to 1080p (VP9 and higher resolutions are skipped).
+    @available(iOS 16, *)
+    private static func offlineVariant(_ asset: AVURLAsset) async throws -> AVAssetVariant? {
+        try await asset.load(.variants).filter { variant in
+            guard let video = variant.videoAttributes, video.codecTypes.contains(kCMVideoCodecType_H264) else { return false }
+            return video.presentationSize.height <= 1080 && variant.peakBitRate != nil
+        }.max { ($0.peakBitRate ?? 0) < ($1.peakBitRate ?? 0) }
+    }
     func localURL(_ record: DownloadRecord) -> URL? {
         guard let url = managedURL(record) else { return nil }
         if record.choice.kind == .hls, AVURLAsset(url: url).assetCache?.isPlayableOffline != true { return nil }
@@ -301,7 +295,9 @@ final class DownloadManager: ObservableObject {
     /// Combine both finished parts into one MP4, then validate it like any other download.
     private func mergeParts(_ transfer: String) async {
         guard let record = matching(transfer), let parts = record.partPaths,
-              let videoPath = parts[TransferParts.video], let audioPath = parts[TransferParts.audio] else { return }
+              let videoPath = parts[TransferParts.video], let audioPath = parts[TransferParts.audio] else {
+            failed(transfer, message: String(localized: "The video and audio couldn't be combined. Retry the download.")); return
+        }
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let output = home.appendingPathComponent("Library/Application Support/DriftLoom/Media")
             .appendingPathComponent(record.id.uuidString + "-" + UUID().uuidString + ".mp4")
@@ -316,6 +312,23 @@ final class DownloadManager: ObservableObject {
         discardParts(&current); _ = library.update(current)
         partProgress[transfer] = nil
         await completed(transfer, location: output, hls: false)
+    }
+    /// Remember where an HLS package is being written; persisted so a relaunch by the background session can finish it.
+    fileprivate func hlsLocation(_ transfer: String?, _ location: URL, finished: Bool = false) {
+        guard var record = matching(transfer) else { return }
+        var location = location
+        #if targetEnvironment(macCatalyst)
+        // macOS leaves finished HLS packages in nsurlsessiond's cache, outside the folders this app manages.
+        if finished, let moved = Self.moveIntoMedia(location, id: record.id) { location = moved }
+        #endif
+        guard let path = DownloadPaths.relativePath(for: location, home: URL(fileURLWithPath: NSHomeDirectory())) else { return }
+        record.localPath = path; _ = library.update(record)
+    }
+    fileprivate func hlsFinished(_ transfer: String?) async {
+        guard let path = matching(transfer)?.localPath else {
+            failed(transfer, message: String(localized: "Downloaded media location is unavailable.")); return
+        }
+        await completed(transfer, location: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(path), hls: true)
     }
     #if targetEnvironment(macCatalyst)
     /// Moves a finished HLS package into DriftLoom's Media folder, next to its other downloads.
@@ -332,11 +345,16 @@ final class DownloadManager: ObservableObject {
     #endif
     fileprivate func completed(_ transfer: String?, location: URL, hls: Bool) async {
         if let part = TransferParts.part(transfer), let base = TransferParts.base(transfer) {
-            guard var record = matching(base), let path = DownloadPaths.relativePath(for: location, home: URL(fileURLWithPath: NSHomeDirectory())) else {
-                try? FileManager.default.removeItem(at: location); return
+            guard var record = matching(base) else { try? FileManager.default.removeItem(at: location); return }
+            guard let path = DownloadPaths.relativePath(for: location, home: URL(fileURLWithPath: NSHomeDirectory())) else {
+                try? FileManager.default.removeItem(at: location)
+                failed(transfer, message: String(localized: "Downloaded media location is unavailable.")); return
             }
             record.partPaths = (record.partPaths ?? [:]).merging([part: path]) { _, new in new }
-            guard library.update(record) else { try? FileManager.default.removeItem(at: location); return }
+            guard library.update(record) else {
+                try? FileManager.default.removeItem(at: location)
+                failed(transfer, message: String(localized: "The downloaded file couldn't be saved. Check available storage.")); return
+            }
             if record.partPaths?.count == 2 { await mergeParts(base) }
             return
         }
@@ -345,15 +363,10 @@ final class DownloadManager: ObservableObject {
         guard var record = matching(transfer) else {
             try? FileManager.default.removeItem(at: location); return
         }
-        var location = location
-        #if targetEnvironment(macCatalyst)
-        // macOS leaves finished HLS packages in nsurlsessiond's cache, outside the folders this app manages.
-        if hls, let moved = Self.moveIntoMedia(location, id: record.id) { location = moved }
-        #endif
         guard let relativePath = DownloadPaths.relativePath(for: location, home: URL(fileURLWithPath: NSHomeDirectory())) else {
             failed(transfer, message: String(localized: "Downloaded media location is unavailable.")); return
         }
-        location = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(relativePath)
+        let location = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(relativePath)
         let asset = AVURLAsset(url: location)
         do {
             let playable = try await asset.load(.isPlayable)
@@ -363,7 +376,10 @@ final class DownloadManager: ObservableObject {
             record.state = .completed; record.progress = 1; record.error = nil
             var local = location; var values = URLResourceValues(); values.isExcludedFromBackup = true
             try? local.setResourceValues(values)
-            if library.update(record) { DownloadNotifier.shared.finished(record) }
+            if library.update(record) {
+                DownloadNotifier.shared.finished(record)
+                NotificationCenter.default.post(name: .driftLoomDownloadFinished, object: record.item.contentID)
+            }
             else { try? FileManager.default.removeItem(at: location) }
         } catch { try? FileManager.default.removeItem(at: location); failed(transfer, message: String(localized: "The downloaded media couldn't be verified for offline playback. Retry the download.")) }
     }
@@ -390,8 +406,13 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, AVAs
         let value = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
         Task { @MainActor in self.owner?.progress(downloadTask.taskDescription, value: value) }
     }
+    // HLS: the package location is reported when the download starts (iOS 15+) and again when its media is
+    // written, but the package is only complete once the task completes, so it's checked there.
+    func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
+        Task { @MainActor in self.owner?.hlsLocation(assetDownloadTask.taskDescription, location) }
+    }
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        Task { @MainActor in await self.owner?.completed(assetDownloadTask.taskDescription, location: location, hls: true) }
+        Task { @MainActor in self.owner?.hlsLocation(assetDownloadTask.taskDescription, location, finished: true) }
     }
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange, totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
         let duration = timeRangeExpectedToLoad.duration.seconds
@@ -401,6 +422,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, AVAs
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error { Task { @MainActor in self.owner?.failed(task.taskDescription, message: error.localizedDescription) } }
+        else if task is AVAssetDownloadTask { Task { @MainActor in await self.owner?.hlsFinished(task.taskDescription) } }
     }
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         guard let id = session.configuration.identifier else { return }

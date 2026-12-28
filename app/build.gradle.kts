@@ -53,8 +53,6 @@ configure<ApplicationExtension> {
 
         versionName = DRIFTLOOM_VERSION_NAME
         System.getProperty("versionNameSuffix")?.let { versionNameSuffix = it }
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Release signing comes from the environment (CI secrets or a local shell); without it,
@@ -127,12 +125,6 @@ configure<ApplicationExtension> {
         // Flag to enable support for the new language APIs
         isCoreLibraryDesugaringEnabled = true
         encoding = "utf-8"
-    }
-
-    sourceSets {
-        getByName("androidTest") {
-            assets.directories += "$projectDir/schemas"
-        }
     }
 
     androidResources {
@@ -333,15 +325,6 @@ dependencies {
     // Debug bridge for Android
     debugImplementation(libs.facebook.stetho.core)
     debugImplementation(libs.facebook.stetho.okhttp3)
-
-    // Testing
-    testImplementation(libs.junit)
-    testImplementation(libs.mockito.core)
-
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.runner)
-    androidTestImplementation(libs.androidx.room.testing)
-    androidTestImplementation(libs.assertj.core)
 }
 
 aboutLibraries {

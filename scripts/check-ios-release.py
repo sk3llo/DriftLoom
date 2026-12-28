@@ -16,11 +16,11 @@ def check(app, channel):
             return plistlib.load(stream)
 
     main = info(app)
-    require(main["CFBundleIdentifier"] == "net.driftloom.app.DriftLoom", "Unexpected app bundle ID")
+    require(main["CFBundleIdentifier"] == "com.innovails.driftloom", "Unexpected app bundle ID")
     version, build = main["CFBundleShortVersionString"], main["CFBundleVersion"]
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         require(os.environ["GITHUB_REF_NAME"] == "v" + version, "Tag does not match the app version")
-    group = "group.net.driftloom.app.shared" if channel == "pal" else ""
+    group = "group.com.innovails.driftloom.shared" if channel == "pal" else ""
     require(main.get("DriftLoomSharedAppGroup", "") == group, "Wrong shared-link configuration")
     require((app / "PrivacyInfo.xcprivacy").is_file(), "Privacy manifest is missing")
     for name, suffix in [("DriftLoomShare", "Share"), ("DriftLoomWidgets", "Widgets")]:

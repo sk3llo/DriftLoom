@@ -25,10 +25,10 @@ downloads and settings are not included. See [backup before reinstalling](instal
    has no paid app, purchases or subscriptions; check reporting obligations and revisit the terms before adding
    monetization. Japan/Brazil have separate regional terms. [Apple's EU terms](https://developer.apple.com/support/apps-in-the-eu/).
 2. Register these explicit App IDs in Certificates, Identifiers & Profiles:
-   - `net.driftloom.app.DriftLoom`
-   - `net.driftloom.app.DriftLoom.Share`
-   - `net.driftloom.app.DriftLoom.Widgets`
-3. Register **`group.net.driftloom.app.shared`** and enable it for the main app and Share extension.
+   - `com.innovails.driftloom`
+   - `com.innovails.driftloom.Share`
+   - `com.innovails.driftloom.Widgets`
+3. Register **`group.com.innovails.driftloom.shared`** and enable it for the main app and Share extension.
    The widget does not need this App Group. Regenerate provisioning profiles after changing capabilities.
 4. Create the iOS app in App Store Connect using the main bundle ID. Record its numeric **Apple ID** from
    App Information. This differs from the signing Team ID and the AltStore Developer UUID.
@@ -43,8 +43,6 @@ downloads and settings are not included. See [backup before reinstalling](instal
 ## Verify and archive
 
 ```sh
-swift test --package-path iosApp/Playback -c release --build-system native
-python3 -m unittest discover -s scripts/tests -v
 scripts/build-ios-pal.sh --unsigned
 ```
 

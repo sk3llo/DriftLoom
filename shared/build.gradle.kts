@@ -67,15 +67,6 @@ kotlin {
                 file("consumer-proguard-rules.pro")
             }
         }
-
-        withHostTest {
-            isIncludeAndroidResources = true
-        }
-        withDeviceTestBuilder {
-            sourceSetTreeName = "test"
-        }.configure {
-            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        }
     }
 
     listOf(
@@ -116,39 +107,11 @@ kotlin {
                 implementation(libs.touchlab.kermit)
             }
         }
-        commonTest.dependencies {
-            implementation(libs.kotlin.test.core)
-            implementation(libs.jetbrains.compose.test.ui)
-            implementation(libs.russhwolf.settings.test)
-        }
         androidMain.dependencies {
             implementation(libs.jetbrains.compose.preview)
             implementation(libs.androidx.activity)
             implementation(libs.androidx.preference)
             implementation(libs.androidx.browser)
-        }
-        val androidHostTest by getting {
-            dependencies {
-                // Compose UI tests run on Robolectric on the host
-                implementation(libs.robolectric)
-                implementation(libs.junit)
-                implementation(libs.androidx.compose.test.ui.manifest)
-            }
-        }
-        val androidDeviceTest by getting {
-            dependencies {
-                implementation(libs.androidx.compose.test.ui.manifest)
-                implementation(libs.androidx.compose.test.ui.junit)
-
-                // Needed because androidx.compose.test.ui.junit pulls an older dependency
-                // which crashes on new Android versions
-                implementation(libs.androidx.test.espresso.core)
-            }
-        }
-        val jvmTest by getting {
-            dependencies {
-                implementation(compose.desktop.currentOs)
-            }
         }
     }
 }

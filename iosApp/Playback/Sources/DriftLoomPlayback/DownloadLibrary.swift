@@ -20,11 +20,6 @@ public struct DownloadSource: Sendable {
 public struct YouTubeDownloadResolver: Sendable {
     public init() {}
     public func choices(videoID: String) async throws -> [DownloadChoice] {
-        if SoundCloudID.isSoundCloud(videoID) {
-            guard SoundCloudID.trackNumber(videoID) != nil else { throw PlaybackError.invalidURL }
-            // Saved as one audio file assembled from SoundCloud's HLS segments.
-            return [DownloadChoice(id: "soundcloud", name: L("Audio · SoundCloud stream"), kind: .audio)]
-        }
         do { return try await findChoices(videoID: videoID) } catch { throw PlaybackError.readable(error) }
     }
     private func findChoices(videoID: String) async throws -> [DownloadChoice] {
@@ -74,9 +69,6 @@ public struct YouTubeDownloadResolver: Sendable {
         URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "itag" }?.value
     }
     public func source(videoID: String, choice: DownloadChoice) async throws -> DownloadSource {
-        if SoundCloudID.isSoundCloud(videoID) {
-            return DownloadSource(url: try await SoundCloudClient.shared.stream(videoID).url, choice: choice)
-        }
         do { return try await findSource(videoID: videoID, choice: choice) } catch { throw PlaybackError.readable(error) }
     }
     private func findSource(videoID: String, choice: DownloadChoice) async throws -> DownloadSource {
@@ -118,6 +110,8 @@ public struct DownloadRecord: Codable, Identifiable, Equatable, Sendable {
     /// Finished parts of a merged download ("video"/"audio" → path relative to the app home),
     /// kept until both are present and combined into one file.
     public var partPaths: [String: String]?
+    /// Peak bit rate of the one HLS variant saved for offline playback, used to play that same variant.
+    public var hlsPeakBitRate: Double?
     public init(item: BrowseItem, choice: DownloadChoice, subtitleLanguage: String? = nil) {
         id = UUID(); self.item = item; self.choice = choice; state = .preparing; progress = 0; self.subtitleLanguage = subtitleLanguage
     }

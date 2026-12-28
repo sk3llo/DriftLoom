@@ -51,7 +51,7 @@ team under *Signing & Capabilities*, and run. No Gradle, Java or Android SDK nee
 *My Mac (Mac Catalyst)*, or run `scripts/build-mac-app.sh --unsigned` to build the disk image.
 
 ```sh
-swift test --package-path iosApp/Playback
+swift build --package-path iosApp/Playback
 ```
 
 **Android:** JDK 21 and the Android SDK.

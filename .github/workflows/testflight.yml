@@ -1,0 +1,82 @@
+name: TestFlight
+
+# Actions → TestFlight → Run workflow. Signs on oat (the oat runner: sm-signing keychain,
+# profiles from iosApp/Configuration/TestFlight.xcconfig) and uploads to App Store Connect app 6840552703.
+# Manual only: this repo is public, so no PR/push from a fork may reach the self-hosted runner.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  ios-checks:
+    uses: ./.github/workflows/ios-checks.yml
+
+  testflight:
+    needs: ios-checks
+    runs-on: [self-hosted, macOS, oat]
+    timeout-minutes: 45
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+      SIGN_IDENTITY: 1D817294BD63F72CFA8F1D916133CCC96A5068FA  # iPhone Distribution: Mykhailo Karpenko (QQ482S29QV)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unlock signing keychain
+        run: |
+          KC="$HOME/Library/Keychains/sm-signing.keychain-db"
+          security unlock-keychain -p "$(cat "$HOME/.sm-signing/kc.pass")" "$KC"
+          security set-keychain-settings -t 3600 "$KC"
+          echo "KC=$KC" >> "$GITHUB_ENV"
+          # Build 4 was uploaded by hand; CI builds start at 5.
+          echo "BUILD=$((BUILD_NUMBER + 4))" >> "$GITHUB_ENV"
+      - name: Archive
+        run: |
+          set +e
+          xcodebuild archive -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -xcconfig iosApp/Configuration/TestFlight.xcconfig -destination generic/platform=iOS \
+            -archivePath "$RUNNER_TEMP/DriftLoom.xcarchive" -derivedDataPath "$RUNNER_TEMP/dd" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS= OTHER_CODE_SIGN_FLAGS="--keychain $KC" \
+            CURRENT_PROJECT_VERSION="$BUILD" > "$RUNNER_TEMP/archive.log" 2>&1
+          rc=$?
+          grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/archive.log" | tail -30
+          [ $rc -eq 0 ] || tail -60 "$RUNNER_TEMP/archive.log"
+          exit $rc
+      - name: Check the release build
+        run: python3 scripts/check-ios-release.py "$RUNNER_TEMP/DriftLoom.xcarchive/Products/Applications/DriftLoom.app" --channel pal
+      - name: Upload to TestFlight
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>QQ482S29QV</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>$SIGN_IDENTITY</string>
+            <key>provisioningProfiles</key><dict>
+              <key>com.innovails.driftloom</key><string>DriftLoom AppStore iOSDist</string>
+              <key>com.innovails.driftloom.Share</key><string>DriftLoom Share AppStore iOSDist</string>
+              <key>com.innovails.driftloom.Widgets</key><string>DriftLoom Widgets AppStore iOSDist</string>
+            </dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          set +e
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/DriftLoom.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            > "$RUNNER_TEMP/export.log" 2>&1
+          rc=$?
+          grep -E "error|Upload succeeded|EXPORT" "$RUNNER_TEMP/export.log" | sort -u | tail -20
+          [ $rc -eq 0 ] || tail -60 "$RUNNER_TEMP/export.log"
+          exit $rc
+      - name: Lock signing keychain
+        if: always()
+        run: security lock-keychain "$HOME/Library/Keychains/sm-signing.keychain-db" || true
+      - run: echo "### DriftLoom build $BUILD uploaded to TestFlight" >> "$GITHUB_STEP_SUMMARY"

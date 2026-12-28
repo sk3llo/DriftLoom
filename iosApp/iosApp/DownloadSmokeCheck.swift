@@ -15,13 +15,13 @@ func runDownloadSmokeCheck(_ playback: PlaybackSession) async {
         let ids = manager.records.map(\.id)
         ids.forEach(manager.remove)
         let left = manager.records.count
-        Logger(subsystem: "net.driftloom.app", category: "DriftLoomDownloadSmoke")
+        Logger(subsystem: "com.innovails.driftloom", category: "DriftLoomDownloadSmoke")
             .notice("\(left == 0 ? "PASS" : "FAIL", privacy: .public): cleanup removed \(ids.count - left) of \(ids.count) downloads")
         return
     }
     guard arguments.contains("--download-smoke") || arguments.contains("--download-smoke-verify") else { return }
     playback.player.isMuted = true
-    let log = Logger(subsystem: "net.driftloom.app", category: "DriftLoomDownloadSmoke")
+    let log = Logger(subsystem: "com.innovails.driftloom", category: "DriftLoomDownloadSmoke")
     let manager = DownloadManager.shared
     do {
         for _ in 0..<50 where manager.reconnecting { try await Task.sleep(nanoseconds: 200_000_000) }
@@ -41,7 +41,7 @@ func runDownloadSmokeCheck(_ playback: PlaybackSession) async {
         } else {
             let choices = try await YouTubeDownloadResolver().choices(videoID: item.contentID)
             // --download-smoke-merged: download the lowest separate video+audio format and combine it.
-            let kind: DownloadChoice.Kind = SoundCloudID.isSoundCloud(videoID) ? .audio : arguments.contains("--download-smoke-merged") ? .merged : .hls
+            let kind: DownloadChoice.Kind = arguments.contains("--download-smoke-merged") ? .merged : .hls
             guard let choice = choices.first(where: { $0.kind == kind }),
                   let started = manager.start(item: item, choice: choice, subtitleLanguage: subtitleLanguage) else { throw PlaybackError.noPlayableStream }
             id = started

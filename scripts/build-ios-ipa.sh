@@ -18,7 +18,7 @@ PROJECT="$ROOT/iosApp/iosApp.xcodeproj"
 ARCHIVE="$WORK/DriftLoom.xcarchive"
 
 # Signing is left to the sideloading tool. TEAM_ID stays empty, so the bundle IDs are the plain
-# net.driftloom.app.DriftLoom(.Share/.Widgets); the tool rewrites them for each Apple ID anyway.
+# com.innovails.driftloom(.Share/.Widgets); the tool rewrites them for each Apple ID anyway.
 xcodebuild archive \
   -project "$PROJECT" -scheme iosApp -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \

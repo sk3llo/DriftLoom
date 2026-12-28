@@ -113,9 +113,9 @@ downloads keep working: tracks "sc:<id>", users "sc:user:<id>", playlists "sc:pl
 contain SoundCloud items are refused (and left untouched) by builds from before this change. The web client ID is
 read from soundcloud.com's asset scripts as NewPipe does, cached in memory and refreshed once on 401/403.
 Playback uses the full-length HLS AAC (or MP3) stream; encrypted (DRM) and preview-only tracks are refused with
-a reason. Downloads join the HLS map and segments into one .m4a/.mp3 file in the foreground, because
-AVAssetDownloadTask can't store SoundCloud's bare media playlists for offline use; such downloads stop if the app
-is closed and can be retried. NewPipe backups' SoundCloud entries are still skipped (they store permalinks,
+a reason. SoundCloud tracks are stream-only: they have no download entry, because AVAssetDownloadTask can't
+store SoundCloud's bare media playlists and its licensed tracks are FairPlay-protected. NewPipe backups'
+SoundCloud entries are still skipped (they store permalinks,
 which would need one lookup per item).
 
 Kiosk paging: YouTube serves the Live, Gaming and Podcasts pages as single pages (53, 50 and 48 items on
@@ -134,7 +134,7 @@ opens it; rotating back to portrait closes it only when rotation opened it; app-
 subtitles are hosted in its content overlay. Restoring from PiP reopens the player. Verified on the iPhone 7:
 PiP starts from the inline player, fullscreen shows Apple's controls; the simulator doesn't support PiP.
 
-New-video notifications: BGAppRefreshTask `net.driftloom.app.feedRefresh`, scheduled when the app goes to the
+New-video notifications: BGAppRefreshTask `com.innovails.driftloom.feedRefresh`, scheduled when the app goes to the
 background (earliest 30 minutes later; iOS chooses the time). It fetches up to 150 subscriptions' RSS/SoundCloud
 feeds four at a time. The first check only records the feed; later checks announce unseen uploads from the last
 three days. Verified: scheduling is accepted on the iPhone 7 (the simulator rejects BGTaskScheduler), the check and
@@ -157,9 +157,7 @@ Download progress UI: DownloadSummary (in the DriftLoomActivity package library,
 DriftLoomWidgets extension) drives an in-app strip, local notifications (permission asked when the first download
 starts; a failure offers Retry; tapping opens Downloads) and, on iOS 16.1+, one Live Activity for all running
 downloads. Background URLSession transfers can't report every step while the app is suspended, so the activity
-shows the last known progress until iOS reports the end. SoundCloud downloads request background time; if iOS ends
-it, the job fails with "Interrupted while DriftLoom was in the background", which ends the activity and notifies.
-Verified: Dynamic Island and lock screen on the iPhone 16 Pro simulator (iOS 18), notifications on the SE
+shows the last known progress until iOS reports the end. Verified: Dynamic Island and lock screen on the iPhone 16 Pro simulator (iOS 18), notifications on the SE
 simulator and the iPhone 7 (iOS 15.8.2), where the app installs with the iOS 16.1 extension and ignores it.
 
 Download network policy is fixed per job when it starts or is retried; changing the preference does not move

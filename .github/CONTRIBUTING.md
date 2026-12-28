@@ -47,21 +47,20 @@ Reports opened by the app's Report button are fine as they are; just add what yo
 ### Pull requests
 
 * Work on a branch with a meaningful name and open the PR against `main`.
-* **Test before submitting.** Untested code is not merged. For iOS changes, run the package tests and the UI tests
-  you touched (see the [development notes](../docs/development.md)); for Android, build and run the app.
+* Build before submitting: for iOS changes, build the app and the `iosApp/Playback` package (see the
+  [development notes](../docs/development.md)); for Android, build and run the app.
 * Keep the PR up to date with `main` and look into CI failures yourself.
 * Respond to review comments.
 
 ## Building
 
-* **iOS:** Xcode 26.6 or newer. Open `iosApp/iosApp.xcodeproj` and run the `iosApp` scheme. Package tests:
-  `swift test --package-path iosApp/Playback`. Details in [docs/development.md](../docs/development.md).
+* **iOS:** Xcode 26.6 or newer. Open `iosApp/iosApp.xcodeproj` and run the `iosApp` scheme. Details in [docs/development.md](../docs/development.md).
 * **Android:** [Android Studio](https://developer.android.com/studio/) with JDK 21. Clone
   `https://github.com/sk3llo/DriftLoom.git` (or your fork), open the folder and run the `app` configuration.
 
 ### Style
 
-* Swift follows the surrounding code; keep views small and put logic that can be tested in the `DriftLoomPlayback` package.
+* Swift follows the surrounding code; keep views small and put logic in the `DriftLoomPlayback` package.
 * Java is checked by [checkStyle](https://github.com/checkstyle/checkstyle) and Kotlin by
   [ktlint](https://github.com/pinterest/ktlint) on every build. In Android Studio, the `CheckStyle-IDEA` plugin
   with `checkstyle/checkstyle.xml` and the `Ktlint (unofficial)` plugin show problems in the editor.

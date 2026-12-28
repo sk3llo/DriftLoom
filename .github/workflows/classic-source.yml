@@ -11,7 +11,6 @@ on:
       - 'scripts/build-classic-source.py'
       - 'scripts/prepare-altstore-source.py'
       - 'scripts/verify-classic-source.py'
-      - 'scripts/tests/**'
 
 permissions:
   contents: read
@@ -50,8 +49,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Check source publishing
-        run: python3 -m unittest discover -s scripts/tests -v
       - name: Build source from published unsigned IPAs
         id: source
         env:

@@ -1,0 +1,12 @@
+// App Store / TestFlight signing on oat: xcodebuild archive -xcconfig iosApp/Configuration/TestFlight.xcconfig
+// Picks the "DriftLoom … AppStore iOSDist" profile per target from its bundle ID.
+#include "PAL.xcconfig"
+
+TEAM_ID=QQ482S29QV
+CODE_SIGN_STYLE=Manual
+DEVELOPMENT_TEAM=QQ482S29QV
+CODE_SIGN_IDENTITY=iPhone Distribution: Mykhailo Karpenko (QQ482S29QV)
+DRIFTLOOM_PROFILE_com_innovails_driftloom=DriftLoom AppStore iOSDist
+DRIFTLOOM_PROFILE_com_innovails_driftloom_Share=DriftLoom Share AppStore iOSDist
+DRIFTLOOM_PROFILE_com_innovails_driftloom_Widgets=DriftLoom Widgets AppStore iOSDist
+PROVISIONING_PROFILE_SPECIFIER=$(DRIFTLOOM_PROFILE_$(PRODUCT_BUNDLE_IDENTIFIER:identifier))

@@ -43,6 +43,10 @@ struct ContentView: View {
             let manager = DownloadManager.shared
             return manager.records.first(where: { $0.item.contentID == id && manager.localURL($0) != nil }).flatMap(manager.localURL)
         }
+        playback.localPeakBitRate = { id in
+            let manager = DownloadManager.shared
+            return manager.records.first(where: { $0.item.contentID == id && manager.localURL($0) != nil })?.hlsPeakBitRate
+        }
         // Saved subtitles are used only when this video plays from its download.
         playback.localSubtitles = { [weak playback] id in
             guard playback?.video?.streamURL.isFileURL == true || playback?.localMedia?(id) != nil else { return nil }
@@ -82,12 +86,15 @@ struct ContentView: View {
         .sheet(item: $addingToPlaylist) { item in PlaylistPickerView(item: item).environmentObject(playlists) }
         .onReceive(NotificationCenter.default.publisher(for: .driftLoomAddToPlaylist)) { addingToPlaylist = $0.object as? BrowseItem }
         .onReceive(NotificationCenter.default.publisher(for: .driftLoomExpandPlayer)) { _ in expanded = true }
+        .onReceive(NotificationCenter.default.publisher(for: .driftLoomDownloadFinished)) { note in
+            if note.object as? String == playback.videoID { playback.switchToLocalMedia() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .driftLoomOpenDownloads)) { _ in
             expanded = false; dismissKeyboard(); tab = .library; libraryRequest = LibraryRequest(page: "downloads")
         }
         .onOpenURL { url in openLink(url) }
         .modifier(CrashReportPrompt(inbox: .shared))
-        .onReceive(NotificationCenter.default.publisher(for: .driftLoomOpenLink)) { if let url = $0.object as? URL { openLink(url) } }
+        .modifier(OpenLinkReceiver(onOpen: openLink))
         .onReceive(NotificationCenter.default.publisher(for: .driftLoomOpenFeed)) { _ in
             expanded = false; dismissKeyboard(); linkedPage = nil; tab = .subscriptions; subscriptionsPage = .feed
         }
@@ -263,6 +270,17 @@ struct MiniPlayer: View {
                 }.accessibilityLabel(playback.phase == .playing ? "Pause" : "Play")
                 Button(action: onStop) { Image(systemName: "xmark").frame(width: 40, height: 52) }.accessibilityLabel("Close player")
             }.padding(.leading, 8).background(Color(.secondarySystemBackground))
+        }
+    }
+}
+
+private struct OpenLinkReceiver: ViewModifier {
+    let onOpen: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .driftLoomOpenLink)) { (note: Notification) in
+            guard let url = note.object as? URL else { return }
+            onOpen(url)
         }
     }
 }

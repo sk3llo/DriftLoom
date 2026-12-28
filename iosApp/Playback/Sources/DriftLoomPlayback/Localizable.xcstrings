@@ -1078,22 +1078,6 @@
         }
       }
     },
-    "Audio · SoundCloud stream": {
-      "localizations": {
-        "pt": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Áudio · stream do SoundCloud"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Аудіо · потік SoundCloud"
-          }
-        }
-      }
-    },
     "Bookmarked": {
       "extractionState": "manual",
       "localizations": {
@@ -2229,22 +2213,6 @@
         }
       }
     },
-    "SoundCloud stopped the download. Retry to get a fresh link.": {
-      "localizations": {
-        "pt": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O SoundCloud interrompeu o download. Tente de novo para obter um link novo."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SoundCloud зупинив завантаження. Повторіть, щоб отримати нове посилання."
-          }
-        }
-      }
-    },
     "SoundCloud track": {
       "localizations": {
         "pt": {
@@ -2773,38 +2741,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Плейлист завеликий, щоб його відкрити."
-          }
-        }
-      }
-    },
-    "This track is encrypted and can't be saved.": {
-      "localizations": {
-        "pt": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esta faixa é criptografada e não pode ser salva."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Цей трек зашифровано, його не можна зберегти."
-          }
-        }
-      }
-    },
-    "This track is too large to save.": {
-      "localizations": {
-        "pt": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esta faixa é grande demais para salvar."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Трек завеликий, щоб його зберегти."
           }
         }
       }
