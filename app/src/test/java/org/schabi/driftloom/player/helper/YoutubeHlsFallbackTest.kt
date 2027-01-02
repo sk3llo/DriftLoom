@@ -63,7 +63,7 @@ class YoutubeHlsFallbackTest {
     }
 
     @Test
-    fun `A 403 switches the queue entry to HLS once and then refreshes once`() {
+    fun `A 403 switches the queue entry to HLS once and then refreshes a few times`() {
         val info = youtubeInfo()
         val item = PlayQueueItem(info)
         assertEquals(Recovery.NONE, fallback.onHttpError(item, info, httpError(404)))
@@ -71,11 +71,13 @@ class YoutubeHlsFallbackTest {
 
         assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, info, httpError(403)))
         assertTrue(fallback.isEnabled(item))
-        assertEquals(
-            "A rejected HLS source gets one retry with fresh info",
-            Recovery.REFRESH,
-            fallback.onHttpError(item, info, httpError(403))
-        )
+        repeat(YoutubeHlsFallback.MAX_REFRESHES) {
+            assertEquals(
+                "A rejected HLS source is retried with fresh info",
+                Recovery.REFRESH,
+                fallback.onHttpError(item, info, httpError(403))
+            )
+        }
         assertEquals(
             "A failed refreshed HLS source must not loop",
             Recovery.NONE,
@@ -94,16 +96,58 @@ class YoutubeHlsFallbackTest {
     }
 
     @Test
-    fun `An entry without an HLS stream gets one retry with fresh info`() {
-        // E.g. an entry queued minutes after it was published, whose URLs are refused when it plays
+    fun `An entry HLS cannot play is retried with fresh info a few times`() {
         val live = youtubeInfo().apply { streamType = StreamType.LIVE_STREAM }
         for (info in listOf(youtubeInfo().apply { hlsUrl = "" }, live)) {
             val item = PlayQueueItem(info)
-            assertEquals(Recovery.REFRESH, fallback.onHttpError(item, info, httpError(403)))
+            // Fresh URLs can be refused like the first ones were
+            repeat(YoutubeHlsFallback.MAX_REFRESHES) {
+                assertEquals(Recovery.REFRESH, fallback.onHttpError(item, info, httpError(403)))
+            }
             assertFalse("Nothing to switch to", fallback.isEnabled(item))
             assertNull(fallback.resolve(item, info, videoTag(info, "720p")))
             assertEquals(Recovery.NONE, fallback.onHttpError(item, info, httpError(403)))
         }
+    }
+
+    @Test
+    fun `A live stream which has just ended switches to HLS`() {
+        val ended = endedLiveStream(seconds = 3504)
+        val item = PlayQueueItem(ended)
+
+        assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, ended, httpError(403)))
+        assertNotNull(fallback.resolve(item, ended, videoTag(ended, "720p")))
+    }
+
+    @Test
+    fun `An ended live stream longer than its HLS stream keeps the regular streams`() {
+        // YouTube's HLS stream holds only the last four hours, so positions would not match
+        val whole = endedLiveStream(YoutubeHlsFallback.ENDED_LIVE_HLS_SECONDS)
+        assertEquals(Recovery.USE_HLS, fallback.onHttpError(PlayQueueItem(whole), whole, httpError(403)))
+
+        val longer = endedLiveStream(YoutubeHlsFallback.ENDED_LIVE_HLS_SECONDS + 1)
+        val item = PlayQueueItem(longer)
+        assertEquals(Recovery.REFRESH, fallback.onHttpError(item, longer, httpError(403)))
+        assertFalse(fallback.isEnabled(item))
+        assertNull(fallback.resolve(item, longer, videoTag(longer, "720p")))
+    }
+
+    @Test
+    fun `An ended live stream whose source cannot be built plays from HLS, or from fresh info`() {
+        val ended = endedLiveStream(seconds = 3504)
+        val item = PlayQueueItem(ended)
+        assertEquals(Recovery.USE_HLS, fallback.onSourceUnavailable(item, ended))
+        assertNotNull(fallback.resolve(item, ended, videoTag(ended, "720p")))
+
+        val longer = endedLiveStream(YoutubeHlsFallback.ENDED_LIVE_HLS_SECONDS + 1)
+        val longerItem = PlayQueueItem(longer)
+        repeat(YoutubeHlsFallback.MAX_REFRESHES) {
+            assertEquals(Recovery.REFRESH, fallback.onSourceUnavailable(longerItem, longer))
+        }
+        assertEquals("It must not loop", Recovery.NONE, fallback.onSourceUnavailable(longerItem, longer))
+
+        val withoutStreams = youtubeInfo().apply { hlsUrl = "" }
+        assertEquals(Recovery.NONE, fallback.onSourceUnavailable(PlayQueueItem(withoutStreams), withoutStreams))
     }
 
     @Test
@@ -115,7 +159,7 @@ class YoutubeHlsFallbackTest {
         val fresh = youtubeInfo()
         assertEquals(Recovery.USE_HLS, fallback.onHttpError(item, fresh, httpError(403)))
         assertNotNull(fallback.resolve(item, fresh, videoTag(fresh, "720p")))
-        assertEquals(Recovery.NONE, fallback.onHttpError(item, fresh, httpError(403)))
+        assertEquals("It switches only once", Recovery.REFRESH, fallback.onHttpError(item, fresh, httpError(403)))
     }
 
     @Test
@@ -367,6 +411,11 @@ class YoutubeHlsFallbackTest {
         "audio",
         language
     )
+
+    private fun endedLiveStream(seconds: Long) = youtubeInfo().apply {
+        streamType = StreamType.POST_LIVE_STREAM
+        duration = seconds
+    }
 
     private fun httpError(code: Int): PlaybackException {
         // Creating a real PlaybackException reads android.os.SystemClock

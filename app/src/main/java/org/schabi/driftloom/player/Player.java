@@ -104,7 +104,6 @@ import org.schabi.driftloom.player.helper.PlayerDataSource;
 import org.schabi.driftloom.player.helper.PlayerHelper;
 import org.schabi.driftloom.player.helper.YoutubeHlsFallback;
 import org.schabi.driftloom.player.mediaitem.MediaItemTag;
-import org.schabi.driftloom.player.mediaitem.StreamInfoTag;
 import org.schabi.driftloom.player.mediasession.MediaSessionPlayerUi;
 import org.schabi.driftloom.player.notification.NotificationPlayerUi;
 import org.schabi.driftloom.player.playback.MediaSourceManager;
@@ -2055,14 +2054,39 @@ public final class Player implements PlaybackListener, Listener {
     @Nullable
     public MediaSource sourceOf(final PlayQueueItem item, final StreamInfo info) {
         if (youtubeHlsFallback.isEnabled(item)) {
-            // The fallback plays at the quality the regular source would use (see its class)
-            final StreamInfoTag videoTag = isAudioOnly || audioPlayerSelected()
-                    ? null : videoResolver.selectStreams(info);
-            final MediaSource fallback = youtubeHlsFallback.resolve(item, info, videoTag);
+            final MediaSource fallback = hlsSourceOf(item, info);
             if (fallback != null) {
                 return fallback;
             }
         }
+        final MediaSource source = regularSourceOf(info);
+        if (source != null) {
+            return source;
+        }
+        switch (youtubeHlsFallback.onSourceUnavailable(item, info)) {
+            case USE_HLS:
+                Log.i(TAG, "YouTube stream unavailable: playing this queue item using HLS");
+                return hlsSourceOf(item, info);
+            case REFRESH:
+                Log.i(TAG, "YouTube stream unavailable: retrying with fresh stream info");
+                InfoCache.getInstance().removeInfo(item.getServiceId(), item.getUrl(),
+                        InfoCache.Type.STREAM);
+                // The media source manager loads an entry which fails like this again shortly
+                throw new IllegalStateException("YouTube refused an ended live stream");
+            default:
+                return null;
+        }
+    }
+
+    @Nullable
+    private MediaSource hlsSourceOf(final PlayQueueItem item, final StreamInfo info) {
+        // The fallback plays at the quality the regular source would use (see its class)
+        return youtubeHlsFallback.resolve(item, info, isAudioOnly || audioPlayerSelected()
+                ? null : videoResolver.selectStreams(info));
+    }
+
+    @Nullable
+    private MediaSource regularSourceOf(final StreamInfo info) {
         if (audioPlayerSelected()) {
             return audioResolver.resolve(info);
         }

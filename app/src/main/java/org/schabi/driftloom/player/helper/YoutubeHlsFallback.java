@@ -30,6 +30,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.UnaryOperator;
@@ -39,18 +40,27 @@ import java.util.regex.Pattern;
 /**
  * Recovers YouTube playback after a media HTTP 403.
  *
- * <p>Each queue entry gets one switch to HLS, which YouTube keeps serving when it stops serving
- * the regular streams. Each entry also gets one attempt with freshly extracted stream info: when
- * it has no HLS stream, or when its HLS source is rejected too. That is typically because the
- * stream info, and with it every URL in it, is no longer accepted, e.g. for an entry which was
- * prepared long before its turn in the queue. After both, the error is treated as a source
- * error.</p>
+ * <p>YouTube puts some extractions in an experiment in which it refuses the regular streams: those
+ * of a video beyond about the first minute, and those of a live stream which has just ended
+ * altogether, soon after issuing their URLs. The HLS stream of the same extraction keeps working,
+ * so each queue entry gets one switch to HLS.</p>
+ *
+ * <p>An entry which HLS can't play, or whose HLS source is rejected too, is retried with freshly
+ * extracted stream info. The fresh URLs may be in the experiment again, so this is repeated a few
+ * times before the error is treated as a source error.</p>
  *
  * <p>The HLS source plays at the quality selected for the regular streams and carries the same
  * quality information, so the quality shown and chosen in the player keeps its meaning after the
  * switch.</p>
  */
 public final class YoutubeHlsFallback {
+    /** How often an entry is retried with fresh stream info. */
+    static final int MAX_REFRESHES = 4;
+    /**
+     * How much of a live stream which has just ended its HLS stream holds, in seconds back from
+     * the end. In a longer one, every position would be off by the part which is missing.
+     */
+    static final long ENDED_LIVE_HLS_SECONDS = 4 * 60 * 60;
     /** Frame rates above this many frames per second count as high, e.g. 50 and 60. */
     private static final int HIGH_FRAME_RATE_ABOVE = 40;
     /** The height and the optional frame rate at the start of a resolution such as 720p60. */
@@ -61,7 +71,7 @@ public final class YoutubeHlsFallback {
         NONE,
         /** Switch this queue entry to its HLS stream. */
         USE_HLS,
-        /** Extract the stream info again and retry once with what it offers. */
+        /** Extract the stream info again and retry with what it offers. */
         REFRESH
     }
 
@@ -70,8 +80,8 @@ public final class YoutubeHlsFallback {
     // retaining entries which have been removed from the queue.
     private final Set<PlayQueueItem> enabledItems =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-    private final Set<PlayQueueItem> refreshedItems =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private final Map<PlayQueueItem, Integer> refreshes =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     public YoutubeHlsFallback(final PlayerDataSource dataSource) {
         this.dataSource = dataSource;
@@ -83,15 +93,51 @@ public final class YoutubeHlsFallback {
         if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isForbidden(error)) {
             return Recovery.NONE;
         }
-        final boolean hasHls = info.getStreamType() == StreamType.VIDEO_STREAM
-                && info.getHlsUrl() != null && !info.getHlsUrl().isEmpty();
-        if (hasHls && enabledItems.add(item)) {
+        if (canPlayWithHls(info) && enabledItems.add(item)) {
             return Recovery.USE_HLS;
         }
-        if (refreshedItems.add(item)) {
-            return Recovery.REFRESH;
+        return refresh(item);
+    }
+
+    /**
+     * Building the source of a live stream which has just ended already requests the stream, so
+     * a refusal can show here instead of as an HTTP error of the player.
+     *
+     * @param item the queue entry whose regular source can't be built
+     * @param info its stream info
+     * @return how to play the entry instead
+     */
+    @NonNull
+    public Recovery onSourceUnavailable(final PlayQueueItem item, final StreamInfo info) {
+        if (info.getServiceId() != ServiceList.YouTube.getServiceId()) {
+            return Recovery.NONE;
         }
-        return Recovery.NONE;
+        if (canPlayWithHls(info)) {
+            enabledItems.add(item);
+            return Recovery.USE_HLS;
+        }
+        return info.getStreamType() == StreamType.POST_LIVE_STREAM ? refresh(item) : Recovery.NONE;
+    }
+
+    @NonNull
+    private Recovery refresh(final PlayQueueItem item) {
+        @Nullable final Integer done = refreshes.get(item);
+        final int refreshed = done == null ? 0 : done;
+        if (refreshed >= MAX_REFRESHES) {
+            return Recovery.NONE;
+        }
+        refreshes.put(item, refreshed + 1);
+        return Recovery.REFRESH;
+    }
+
+    // Whether the info has an HLS stream with the same timeline as its regular streams
+    private static boolean canPlayWithHls(final StreamInfo info) {
+        if (info.getHlsUrl() == null || info.getHlsUrl().isEmpty()) {
+            return false;
+        }
+        return info.getStreamType() == StreamType.VIDEO_STREAM
+                || info.getStreamType() == StreamType.POST_LIVE_STREAM
+                && info.getDuration() <= ENDED_LIVE_HLS_SECONDS;
     }
 
     public boolean isEnabled(@Nullable final PlayQueueItem item) {

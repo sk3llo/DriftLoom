@@ -29,6 +29,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 
 /**
@@ -156,8 +157,10 @@ class YoutubeQueueHandOverRegressionTest {
             }
             assertTrue("The first entry never played: $last", skipped)
             assertTrue("The next entry did not play after its stream URLs were refused: $last", nextPlays)
-            // The refusal belongs to the next entry alone: one error, one recovery
-            assertEquals("Player errors on the next entry", 1, errors)
+            // The refusal belongs to the next entry alone: one error, one recovery. A live stream
+            // which has just ended is requested while its source is built, before there is an error.
+            val expected = if (next.streamType == StreamType.POST_LIVE_STREAM) 0 else 1
+            assertEquals("Player errors on the next entry", expected, errors)
         } finally {
             instrumentation.runOnMainSync { service?.destroyPlayerAndStopService() }
             if (bound) context.unbindService(connection)

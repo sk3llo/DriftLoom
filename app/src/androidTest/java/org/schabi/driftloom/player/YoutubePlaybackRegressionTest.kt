@@ -121,11 +121,10 @@ class YoutubePlaybackRegressionTest {
                         assertEquals("Recovery skipped the queue item", 0, checkNotNull(player.playQueue).index)
                         assertEquals(info.url, player.currentStreamInfo.orElseThrow().url)
                         val mediaItem = checkNotNull(exo.currentMediaItem)
-                        assertEquals(
-                            "Expected the HLS source after recovery",
-                            info.hlsUrl,
-                            mediaItem.localConfiguration?.uri.toString()
-                        )
+                        // The player may have been refused a later part by YouTube already; the HLS
+                        // source then comes from fresh stream info and has another address
+                        val source = mediaItem.localConfiguration?.uri.toString()
+                        assertTrue("Expected the HLS source after recovery: $source", "/manifest/hls_" in source)
                         val tag = MediaItemTag.from(mediaItem).orElseThrow()
                         if (audioOnly) {
                             assertTrue("Audio-only playback has no video quality", tag.maybeQuality.isEmpty)
